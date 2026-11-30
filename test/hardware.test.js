@@ -187,3 +187,23 @@ test("ultrasonic with no echo reports 999 instead of stopping the script", async
   reply = "17.46"; assert.equal(await b.read("distance"), 17.46);
   reply = "ERR"; await assert.rejects(b.read("distance"));
 });
+
+test("RGB toolbox offers one target selector and all-off while legacy commands stay registered", async () => {
+  const { extensions } = await import("../src/extensions.js");
+  const board = new Board(async (path) => path === "IsConnectedWithMode" ? "1" : "OK");
+  const [hardware] = extensions({ board });
+  const { blocks, menus } = hardware.getInfo();
+  const strip = blocks.slice(0, blocks.findIndex(block => block.opcode === "matrix"));
+  assert.deepEqual(strip.filter(block => !block.hideFromPalette).map(block => block.opcode), ["setStripRGB", "ledOff"]);
+  assert.deepEqual(strip.filter(block => block.hideFromPalette).map(block => block.opcode), ["ledAll", "ledRGB", "ledOne", "ledOneRGB", "brightness"]);
+  const targets = menus.stripTargets.items.map(item => item.value);
+  assert.deepEqual(targets, ["all", "1", "2", "3", "4", "5", "6", "7", "8"]);
+  await hardware.setStripRGB({ TARGET: "all", R: 11, G: 22, B: 33 });
+  for (const target of targets.slice(1)) {
+    assert.deepEqual(board.colours[Number(target) - 1], [11, 22, 33]);
+    await hardware.setStripRGB({ TARGET: target, R: Number(target), G: 45, B: 67 });
+  }
+  assert.deepEqual(board.colours, targets.slice(1).map(target => [Number(target), 45, 67]));
+  await hardware.ledOff();
+  assert.deepEqual(board.colours, Array(8).fill([0, 0, 0]));
+});

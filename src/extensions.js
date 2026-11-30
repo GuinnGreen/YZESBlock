@@ -13,6 +13,8 @@ const command = (opcode, text, args = {}) => ({
   blockType: "command",
   arguments: args,
 });
+// Keep older .sb3 blocks executable without offering them for new scripts.
+const legacyCommand = (...args) => ({ ...command(...args), hideFromPalette: true });
 const reporter = (opcode, text, args = {}, boolean = false) => ({
   opcode,
   text,
@@ -21,7 +23,7 @@ const reporter = (opcode, text, args = {}, boolean = false) => ({
 });
 // Toolbox-only labels: existing block opcodes and saved projects are unchanged.
 export const hardwareGroups = [
-  ["ledAll", "RGB 燈條"],
+  ["setStripRGB", "RGB 燈條"],
   ["matrix", "8×8 LED 矩陣"],
   ["oled", "OLED（4 列 × 21 字，英數符號）"],
   ["beep", "蜂鳴器"],
@@ -83,25 +85,31 @@ export function extensions(app) {
         color2: palette.classroom5016[1],
         color3: palette.classroom5016[2],
         blocks: [
-          command("ledAll", "全部 RGB LED 顯示 [COLOR]", {
+          command("setStripRGB", "RGB 燈條 [TARGET] 設為 R [R] G [G] B [B]", {
+            TARGET: s("all", "stripTargets"),
+            R: n(255),
+            G: n(0),
+            B: n(0),
+          }),
+          legacyCommand("ledAll", "全部 RGB LED 顯示 [COLOR]", {
             COLOR: { type: "color", defaultValue: "#ff8800" },
           }),
-          command("ledRGB", "全部 RGB LED 設為 R [R] G [G] B [B]", {
+          legacyCommand("ledRGB", "全部 RGB LED 設為 R [R] G [G] B [B]", {
             R: n(0),
             G: n(0),
             B: n(0),
           }),
-          command("ledOne", "第 [INDEX] 顆 RGB LED 顯示 [COLOR]", {
+          legacyCommand("ledOne", "第 [INDEX] 顆 RGB LED 顯示 [COLOR]", {
             INDEX: n(1),
             COLOR: { type: "color", defaultValue: "#ff8800" },
           }),
-          command("ledOneRGB", "第 [INDEX] 顆 RGB LED 設為 R [R] G [G] B [B]", {
+          legacyCommand("ledOneRGB", "第 [INDEX] 顆 RGB LED 設為 R [R] G [G] B [B]", {
             INDEX: n(1),
             R: n(0),
             G: n(0),
             B: n(0),
           }),
-          command("brightness", "RGB LED 亮度 [VALUE] %", { VALUE: n(100) }),
+          legacyCommand("brightness", "RGB LED 亮度 [VALUE] %", { VALUE: n(100) }),
           command("ledOff", "關閉全部 RGB LED"),
           command("matrix", "8×8 LED 顯示 [BITS]", {
             BITS: { type: "matrix", defaultValue: "0".repeat(64) },
@@ -133,11 +141,21 @@ export function extensions(app) {
           reporter("hall", "目前磁力感測值"),
         ],
         menus: {
+          stripTargets: {
+            acceptReporters: true,
+            items: [
+              { text: "全部", value: "all" },
+              ...Array.from({ length: 8 }, (_, i) => ({ text: `第 ${i + 1} 顆`, value: String(i + 1) })),
+            ],
+          },
           notes: { acceptReporters: false, items: Object.keys(NOTES) },
           direction: { acceptReporters: false, items: ["正轉", "反轉"] },
         },
       };
     },
+    setStripRGB: protect((a) => a.TARGET === "all"
+      ? board.ledRGB(a.R, a.G, a.B)
+      : board.ledOneRGB(a.TARGET, a.R, a.G, a.B)),
     ledAll: protect((a) => board.led(0, a.COLOR)),
     ledRGB: protect((a) => board.ledRGB(a.R, a.G, a.B)),
     // Clamp here: a computed 0 (e.g. "i mod 8") must not mean "all LEDs".
