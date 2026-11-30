@@ -85,9 +85,9 @@ export function extensions(app) {
         color2: palette.classroom5016[1],
         color3: palette.classroom5016[2],
         blocks: [
-          command("setStripRGB", "RGB 燈條 [TARGET] 設為 R [R] G [G] B [B]", {
+          command("setStripRGB", "RGB 燈條 [TARGET] 設為 紅(R) [R] 綠(G) [G] 藍(B) [B]", {
             TARGET: s("all", "stripTargets"),
-            R: n(255),
+            R: n(0),
             G: n(0),
             B: n(0),
           }),

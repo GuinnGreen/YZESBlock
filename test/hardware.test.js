@@ -196,6 +196,9 @@ test("RGB toolbox offers one target selector and all-off while legacy commands s
   const strip = blocks.slice(0, blocks.findIndex(block => block.opcode === "matrix"));
   assert.deepEqual(strip.filter(block => !block.hideFromPalette).map(block => block.opcode), ["setStripRGB", "ledOff"]);
   assert.deepEqual(strip.filter(block => block.hideFromPalette).map(block => block.opcode), ["ledAll", "ledRGB", "ledOne", "ledOneRGB", "brightness"]);
+  const rgbBlock = strip.find(block => block.opcode === "setStripRGB");
+  assert.match(rgbBlock.text, /紅\(R\) \[R\] 綠\(G\) \[G\] 藍\(B\) \[B\]/);
+  assert.deepEqual(["R", "G", "B"].map(channel => rgbBlock.arguments[channel].defaultValue), [0, 0, 0]);
   const targets = menus.stripTargets.items.map(item => item.value);
   assert.deepEqual(targets, ["all", "1", "2", "3", "4", "5", "6", "7", "8"]);
   await hardware.setStripRGB({ TARGET: "all", R: 11, G: 22, B: 33 });
