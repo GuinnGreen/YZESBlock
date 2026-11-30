@@ -229,7 +229,7 @@ self.addEventListener("fetch", (event) => {
   // Navigation requests fall back to cached index.html when offline
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req, { cache: "no-cache" }).then((res) => {
+      fetch(new URL("./index.html?build=" + CACHE_NAME, self.registration.scope), { cache: "no-cache" }).then((res) => {
         if (!res.ok) return res;
         const clone = res.clone();
         caches.open(CACHE_NAME).then((c) => c.put("./index.html", clone));
