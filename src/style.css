@@ -1388,7 +1388,7 @@ body.nknu-custom [class*="paint-editor_editor-container_"] [class*="dropdown_dro
 body.yzes-pure { margin: 0; overflow: hidden; background: var(--yzes-surface); }
 .yzes-header-brand { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 6px; color: var(--yzes-ink); }
 .yzes-header-brand .yzes-logo { width: 30px; height: 30px; border-radius: 50%; object-fit: contain; background: #fff; padding: 2px; }
-.yzes-header-brand .yzes-brand { display: flex; flex-direction: column; line-height: 1.15; }
+.yzes-header-brand .yzes-brand { display: flex; flex-direction: column; align-items: flex-start; text-align: left; line-height: 1.15; }
 .yzes-header-brand .yzes-brand strong { font-size: 14px; color: #2d4239; letter-spacing: 0.4px; }
 .yzes-header-brand .yzes-brand span { font-size: 11px; color: #4d6459; }
 .yzes-menubar-group { display: flex; align-items: stretch; gap: 2px; margin-left: 4px; }

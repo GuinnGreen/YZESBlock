@@ -132,6 +132,16 @@ await build({
 });
 
 // 5. Generate index.html & PWA manifest.webmanifest & offline Service Worker (sw.js)
+// An older service worker can still control the first visit after deployment.
+async function fingerprintBundle(extension) {
+  const filename = `yzesblock.${extension}`;
+  const digest = sha256(await fs.readFile(path.join(out, filename))).slice(0, 16);
+  const versioned = `yzesblock.${digest}.${extension}`;
+  await fs.rename(path.join(out, filename), path.join(out, versioned));
+  return versioned;
+}
+const [scriptFile, styleFile] = await Promise.all(["js", "css"].map(fingerprintBundle));
+
 const indexHtml = `<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -143,11 +153,11 @@ const indexHtml = `<!DOCTYPE html>
   <link rel="icon" href="classroom-assets/yzes-logo.gif" type="image/gif">
   <link rel="apple-touch-icon" href="classroom-assets/yzes-app-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="yzesblock.css">
+  <link rel="stylesheet" href="${styleFile}">
 </head>
 <body class="nknu-custom yzes-pure">
   <div id="app"></div>
-  <script src="yzesblock.js"></script>
+  <script src="${scriptFile}"></script>
 </body>
 </html>
 `;
@@ -177,13 +187,13 @@ await fs.writeFile(
   JSON.stringify(webManifest, null, 2),
 );
 
-const cacheVersion = `yzesblock-v${release.version}-${sha256(await fs.readFile(path.join(out, "yzesblock.js"))).slice(0, 10)}`;
+const cacheVersion = `yzesblock-v${release.version}-${sha256(scriptFile + styleFile).slice(0, 16)}`;
 const precacheList = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./yzesblock.js",
-  "./yzesblock.css",
+  `./${scriptFile}`,
+  `./${styleFile}`,
   "./extension-worker.js",
   "./classroom-assets/yzes-logo.gif",
   "./classroom-assets/yzes-app-icon.png",
@@ -198,7 +208,7 @@ const PRECACHE = ${JSON.stringify(precacheList)};
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE.map(path => new Request(path, { cache: "reload" })))).then(() => self.skipWaiting())
   );
 });
 
@@ -219,7 +229,8 @@ self.addEventListener("fetch", (event) => {
   // Navigation requests fall back to cached index.html when offline
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req).then((res) => {
+      fetch(req, { cache: "no-cache" }).then((res) => {
+        if (!res.ok) return res;
         const clone = res.clone();
         caches.open(CACHE_NAME).then((c) => c.put("./index.html", clone));
         return res;
@@ -250,8 +261,8 @@ const coreFiles = [
   "index.html",
   "manifest.webmanifest",
   "sw.js",
-  "yzesblock.js",
-  "yzesblock.css",
+  scriptFile,
+  styleFile,
   "extension-worker.js",
   "firmware/YZES5016B.hex",
   "classroom-assets/yzes-logo.gif",
