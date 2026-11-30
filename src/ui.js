@@ -5,7 +5,6 @@ import { Cancelled } from "./core.js";
 import { tf } from "./models.js";
 
 export function buildUI(app) {
-  document.body.classList.add("nknu-custom", "yzes-pure");
   const preview = createPreview(app);
   const simPanel = createSimulatorPanel(app.simulator, {
     onClose: () => {},

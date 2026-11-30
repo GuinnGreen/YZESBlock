@@ -20,6 +20,12 @@ try {
   const pageErrors = [];
   page.on('pageerror', err => pageErrors.push(err.message));
 
+  const projectWrites = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().includes('projects.scratch.mit.edu')) {
+      projectWrites.push(request.url());
+    }
+  });
   await page.goto(URL_BASE, { waitUntil: 'load' });
   await page.waitForFunction(
     () => window.YZESBlock?.vm?.runtime?.targets?.length >= 3 && window.YZESBlock?.ui,
@@ -52,6 +58,29 @@ try {
   assert.equal(bootState.hasAi, true);
   assert.equal(bootState.hiddenReadyAbsent, true);
   console.log('PASS 1: Pure Scratch 3 editor booted in Traditional Chinese with YZESBlock mascots & extensions');
+
+  // A local new project replaces the active VM targets without contacting Scratch's project service.
+  for (const width of [1060, 800, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.locator('[class*=menu-bar_hoverable]').filter({has: page.getByText('檔案', {exact: true})}).click();
+    await page.waitForFunction(() => {
+      const nav = document.querySelector('#yzes-menubar-slot').getBoundingClientRect();
+      const badge = document.querySelector('#yzes-board-status').getBoundingClientRect();
+      return document.querySelector('.blocklySvg').getBoundingClientRect().bottom >= innerHeight - 10 &&
+        nav.right <= badge.left + 1;
+    }, null, { timeout: 5000 });
+    const previousTarget = await page.evaluate(() => window.YZESBlock.vm.runtime.targets[0].id);
+    const confirmReplacement = dialog => dialog.accept();
+    page.on('dialog', confirmReplacement);
+    await page.getByText('新建專案', { exact: true }).click();
+    await page.waitForFunction(id => {
+      const targets = window.YZESBlock.vm.runtime.targets;
+      return targets.length === 3 && targets[0].id !== id;
+    }, previousTarget);
+    page.off('dialog', confirmReplacement);
+    assert.equal(await page.getByText(/專案無法創建/).count(), 0);
+  }
+  assert.deepEqual(projectWrites, []);
 
   // 2. Built-in 5016B Simulator end-to-end (including Traditional Chinese OLED S 60 + sensor sliders)
   await page.getByRole('button', { name: '連線', exact: true }).click();

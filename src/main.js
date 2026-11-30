@@ -512,7 +512,8 @@ ReactDOM.render(
   React.createElement(WrappedGUI, {
     projectId: 0,
     canEditTitle: true,
-    canCreateNew: true,
+    // Local projects use the File menu. Enabling cloud creation uploads the starter project.
+    canCreateNew: false,
     canSave: false,
     showComingSoon: false,
     isScratchDesktop: false,

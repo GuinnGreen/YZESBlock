@@ -50,12 +50,12 @@ await fs.writeFile(path.join(out, "firmware/YZES5016B.hex"), firmwareHex);
 
 // 3. Build default YZESBlock project (pistachio stage + two animated running school mascots)
 const schoolLogo = await fs.readFile("src/assets/yzes-logo.gif");
-const stageSVG = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="480" height="360" viewBox="-240 -180 480 360">
-<rect x="-240" y="-180" width="480" height="360" fill="#E7F0DF"/>
-<image x="-192" y="-151" width="54" height="54" xlink:href="data:image/gif;base64,${schoolLogo.toString("base64")}"/>
+const stageSVG = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="480" height="360" viewBox="0 0 480 360">
+<rect x="0" y="0" width="480" height="360" fill="#E7F0DF"/>
+<image x="48" y="29" width="54" height="54" xlink:href="data:image/gif;base64,${schoolLogo.toString("base64")}"/>
 <g font-family="Arial, Microsoft JhengHei, PingFang TC, sans-serif" fill="#40594D" text-anchor="middle">
-<text x="40" y="-120" font-size="31" font-weight="700">YZESBlock</text>
-<text x="0" y="146" font-size="14" letter-spacing="2">台南市 億載國小 資訊團隊</text>
+<text x="280" y="60" font-size="31" font-weight="700">YZESBlock</text>
+<text x="240" y="326" font-size="14" letter-spacing="2">台南市 億載國小 資訊團隊</text>
 </g></svg>`;
 const stageId = md5(stageSVG);
 const mascots = await buildMascots();
@@ -145,7 +145,7 @@ const indexHtml = `<!DOCTYPE html>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="yzesblock.css">
 </head>
-<body>
+<body class="nknu-custom yzes-pure">
   <div id="app"></div>
   <script src="yzesblock.js"></script>
 </body>
