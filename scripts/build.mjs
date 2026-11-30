@@ -1,3 +1,4 @@
+import { addBoardMatrixField } from "./board-matrix-field.mjs";
 import { buildMascots } from "./mascots.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -108,6 +109,15 @@ const defaultBundle = {
 // 4. Bundle application with esbuild (zero NKNUBLOCK code)
 await build({
   entryPoints: ["src/main.js"],
+  plugins: [{
+    name: "board-matrix-field",
+    setup(builder) {
+      builder.onLoad({filter: /scratch-gui[\\/]dist[\\/]scratch-gui\.js$/}, async ({path}) => ({
+        contents: addBoardMatrixField(await fs.readFile(path, "utf8")),
+        loader: "js",
+      }));
+    },
+  }],
   bundle: true,
   define: {
     __YZES_VERSION__: JSON.stringify(release.version),

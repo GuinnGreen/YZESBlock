@@ -1546,3 +1546,20 @@ body.yzes-pure .yzes-nav-btn {
   body.yzes-pure { overflow-x: auto; }
   body.yzes-pure #app { min-width: 740px; }
 }
+
+.yzes-matrix-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 22px);
+  gap: 3px;
+  margin-bottom: 6px;
+  touch-action: none;
+}
+.yzes-matrix-grid button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #445b45;
+  border-radius: 4px;
+  background: #45624a;
+}
+.yzes-matrix-grid button[aria-pressed="true"] { background: white; }

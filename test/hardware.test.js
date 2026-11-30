@@ -207,3 +207,11 @@ test("RGB toolbox offers one target selector and all-off while legacy commands s
   await hardware.ledOff();
   assert.deepEqual(board.colours, Array(8).fill([0, 0, 0]));
 });
+
+test("older 5×5 patterns retain their rows in the upper left of the 8×8 matrix", async () => {
+  const sent = [];
+  const board = new Board(async (path, args) =>
+    path === "IsConnectedWithMode" ? "1" : (sent.push(args.Data), "OK"));
+  await board.matrix("10001" + "00000".repeat(3) + "10001");
+  assert.deepEqual(sent, ["S 44 12 10 11 0 1 8800000088000000"]);
+});

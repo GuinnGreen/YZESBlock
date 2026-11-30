@@ -175,6 +175,10 @@ export class Board {
     });
   }
   matrix(bits) {
+    // Projects saved with the old Scratch picker can contain five rows of five.
+    if (/^[01]{25}$/.test(bits)) {
+      bits = bits.match(/.{5}/g).map(row => row.padEnd(8, "0")).join("").padEnd(64, "0");
+    }
     if (!/^[01]{64}$/.test(bits)) throw Error("矩陣圖案需要 64 個點");
     const hex = bits
       .match(/.{8}/g)
