@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "YZESBlock",
+  "version": "1.0.0",
+  "identifier": "edu.tn.yzes.block",
+  "build": {
+    "beforeDevCommand": "npm run build && npm run preview",
+    "devUrl": "http://127.0.0.1:4443",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "YZESBlock · 台南市 億載國小 資訊團隊",
+        "width": 1366,
+        "height": 840,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "../src/assets/yzes-app-icon.png"
+    ]
+  }
+}

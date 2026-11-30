@@ -1,0 +1,42 @@
+{
+  "name": "yzesblock",
+  "version": "1.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "node scripts/build.mjs",
+    "preview": "node scripts/preview.mjs",
+    "package:pwa": "npm run build && node scripts/package-pwa.mjs",
+    "desktop:dev": "npx @tauri-apps/cli dev",
+    "desktop:build": "npx @tauri-apps/cli build",
+    "test:browser": "node test/browser-yzesblock.mjs",
+    "build:firmware": "bash scripts/build-firmware.sh",
+    "test:firmware": "node test/firmware/compare.mjs"
+  },
+  "dependencies": {
+    "@tensorflow-models/posenet": "^2.2.2",
+    "@tensorflow-models/speech-commands": "^0.5.4",
+    "@tensorflow/tfjs": "4.22.0",
+    "jszip": "^3.10.2",
+    "react": "16.14.0",
+    "react-dom": "16.14.0",
+    "react-intl": "2.9.0",
+    "react-redux": "5.1.2",
+    "redux": "3.7.2",
+    "scratch-gui": "5.3.0"
+  },
+  "devDependencies": {
+    "avr8js": "^0.21.1",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.64.0",
+    "prettier": "^3.9.10"
+  },
+  "overrides": {
+    "@tensorflow/tfjs-core": "4.22.0",
+    "@tensorflow/tfjs-converter": "4.22.0",
+    "@tensorflow/tfjs-layers": "4.22.0",
+    "@tensorflow/tfjs-data": "4.22.0"
+  }
+}

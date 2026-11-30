@@ -1,0 +1,14 @@
+node_modules/
+dist/
+output/
+StartupProfileData*
+vm-test/
+research/nknublock/installed/
+research/nknublock/payload/
+research/nknublock/setup/
+research/nknublock/webserver/
+research/nknublock/tools-venv/
+research/nknublock/official-page.html
+research/nknublock/official-page.txt
+research/nknublock/*.zip
+.DS_Store

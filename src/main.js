@@ -1,0 +1,533 @@
+import React from "react";
+import ReactDOM from "react-dom";
+import ScratchGUI from "scratch-gui";
+import { applyBlockTheme } from "./theme.js";
+import "./style.css";
+import { AIState, Cancelled } from "./core.js";
+import { Board } from "./board.js";
+import { Media } from "./media.js";
+import { createModel } from "./models.js";
+import {
+  linkModel,
+  unzipModel,
+  saveModelToProject,
+  readProjectModel,
+  readProjectClassSelections,
+} from "./model-files.js";
+import { extensions, labelHardwareXML, labelAIXML } from "./extensions.js";
+import { buildUI } from "./ui.js";
+import { renderLine } from "./oled-text.js";
+import { createSerialTransport } from "./transport/serial-transport.js";
+import { SimulatorTransport } from "./simulator/simulator-transport.js";
+import { BoardSession } from "./transport/board-session.js";
+import { migrateProjectInput } from "./migrator.js";
+
+// Ensure Traditional Chinese locale by default before AppStateHOC inspects window.location.search
+if (
+  typeof window !== "undefined" &&
+  !window.location.search.includes("locale=") &&
+  !window.location.search.includes("lang=")
+) {
+  const sep = window.location.search ? "&" : "?";
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${window.location.search}${sep}locale=zh-tw${window.location.hash}`,
+  );
+}
+
+const serialTransport = createSerialTransport();
+const simulatorTransport = new SimulatorTransport();
+const session = new BoardSession({
+  serialTransport,
+  simulatorTransport,
+  firmwareHex: __YZES_FIRMWARE_HEX__,
+  firmwareSha256: __YZES_FIRMWARE_SHA256__,
+});
+
+const app = {
+  version: __YZES_VERSION__,
+  builtAt: __YZES_BUILD__,
+  classHistory: new Set(),
+  session,
+  simulator: simulatorTransport,
+  board: new Board(session.request),
+  media: null,
+  vm: null,
+  blocks: null,
+  ui: null,
+  oledBitmapCapable: false,
+  flashing: false,
+  detecting: false,
+};
+
+app.ai = new AIState(() => app.ui?.update());
+app.board.firmwareBlocked = true;
+app.board.renderText = renderLine;
+Object.defineProperty(app.board, "oledBitmap", {
+  get: () => app.session.mode === "simulator" || app.oledBitmapCapable,
+});
+
+let lastMessage = "",
+  lastAt = 0,
+  toastTimer;
+
+app.notify = (message) => {
+  if (message === "請先連接 5016B") {
+    if (app.connectionNotice && Date.now() - app.connectionNotice < 10000) return;
+    app.connectionNotice = Date.now();
+    message = "請先連接 5016B：點選上方「連線」可連接 USB 電控板或開啟內建模擬器";
+  }
+  if (message === lastMessage && Date.now() - lastAt < 3000) return;
+  lastMessage = message;
+  lastAt = Date.now();
+  let toast = document.getElementById("nknu-toast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "nknu-toast";
+    toast.setAttribute("role", "alert");
+    document.body.append(toast);
+  }
+  app.lastError = message;
+  toast.textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.remove(), 6000);
+};
+app.board.onNotice = (m) => app.notify(m);
+
+session.onStateChange = ({ mode, reason }) => {
+  if (mode !== "simulator") {
+    app.ui?.simulator?.hide?.();
+  }
+  if (mode === "disconnected") {
+    app.oledBitmapCapable = false;
+    app.board.firmwareBlocked = true;
+    app.board.painted = null;
+    app.board.liveAt = 0;
+    app.board.queue.cancel();
+    if (reason === "unplugged") {
+      app.notify("USB 電控板已中斷連線");
+      for (const thread of app.hardwareThreads || []) {
+        if (app.vm?.runtime.threads.includes(thread)) {
+          app.vm.runtime._stopThread(thread);
+        }
+      }
+      app.hardwareThreads?.clear();
+    }
+  }
+  app.ui?.update();
+};
+
+app.connectUSB = async ({ allowPrompt = true } = {}) => {
+  if (app.detecting || app.flashing) throw Error("正在處理電控板連線或燒錄，請稍候。");
+  app.detecting = true;
+  try {
+    app.vm?.stopAll();
+    const res = await session.autoConnect({ allowPrompt });
+    if (res.connected) {
+      app.oledBitmapCapable = !!res.info?.oledBitmap;
+      app.board.firmwareBlocked = false;
+      app.board.mode = "physical";
+      app.ui?.update();
+      app.notify(
+        `已連接 5016B（${res.port}）` +
+          (app.oledBitmapCapable ? "，支援繁體中文 OLED" : ""),
+      );
+    }
+    return res;
+  } finally {
+    app.detecting = false;
+    app.ui?.update();
+  }
+};
+
+app.selectNewUSBPort = async () => {
+  const picked = await session.promptUserForPort();
+  app.vm?.stopAll();
+  await session.connectPhysical(picked);
+  const ver = await session.sendCommand("G 10");
+  const caps = await session.sendCommand("G 1");
+  const { inspectFirmware } = await import("./firmware.js");
+  const info = inspectFirmware(ver, caps);
+  if (!info.compatible) {
+    app.board.firmwareBlocked = true;
+    throw Error(info.message + " 請從「教師工具」更新 5016B 韌體。");
+  }
+  app.oledBitmapCapable = !!info.oledBitmap;
+  app.board.firmwareBlocked = false;
+  app.board.mode = "physical";
+  app.ui?.update();
+  app.notify(`已連接 5016B（${picked.id}）`);
+};
+
+app.connectSimulator = async () => {
+  app.vm?.stopAll();
+  await session.connectSimulator();
+  app.oledBitmapCapable = true;
+  app.board.firmwareBlocked = false;
+  app.board.mode = "simulator";
+  app.ui?.update();
+  app.notify("已切換至內建 5016B 互動模擬器");
+};
+
+app.disconnectBoard = async () => {
+  app.vm?.stopAll();
+  await session.disconnect();
+  app.board.firmwareBlocked = true;
+  app.ui?.update();
+  app.notify("已中斷電控板連線");
+};
+
+app.flashUSBBoard = async ({ portId = null, initialize = false, onProgress = () => {} } = {}) => {
+  if (app.flashing) throw Error("韌體燒錄正在執行中，請勿重複操作。");
+  app.flashing = true;
+  try {
+    app.vm?.stopAll();
+    let targetPort = portId;
+    if (!targetPort) {
+      const picked = await session.promptUserForPort();
+      targetPort = picked.id;
+    }
+    const res = await session.flashFirmware({
+      portId: targetPort,
+      initialize,
+      onProgress,
+    });
+    app.oledBitmapCapable = !!res.info?.oledBitmap;
+    app.board.firmwareBlocked = false;
+    app.board.mode = "physical";
+    app.ui?.update();
+    app.notify("5016B 韌體燒錄與驗證完成！");
+    return res;
+  } finally {
+    app.flashing = false;
+    app.ui?.update();
+  }
+};
+
+// AI Model management
+app.cancelModelLoad = () => {
+  if (!app.modelLoad) return;
+  app.modelLoad.controller.abort();
+  app.modelLoad = null;
+  app.ai.cancelLoad();
+};
+
+app.loadModel = async (getFiles) => {
+  app.cancelModelLoad();
+  const task = { controller: new AbortController(), stage: "正在讀取模型" };
+  app.modelLoad = task;
+  const options = {
+    signal: task.controller.signal,
+    onProgress: (stage) => {
+      if (app.modelLoad === task) {
+        task.stage = stage;
+        app.ui?.update();
+      }
+    },
+  };
+  try {
+    await app.ai.replace(async () => {
+      const files = await getFiles(options);
+      if (options.signal.aborted) throw new Cancelled();
+      options.onProgress("正在準備辨識模型，畫面短暫不動是正常的");
+      return createModel(files, app.media, options);
+    });
+    app.refresh();
+    app.notify("模型已載入：" + app.ai.model.name);
+  } catch (e) {
+    if (options.signal.aborted) throw new Cancelled();
+    throw e;
+  } finally {
+    if (app.modelLoad === task) {
+      app.modelLoad = null;
+      app.ui?.update();
+    }
+  }
+};
+
+app.loadFiles = (files) => app.loadModel(async () => files);
+const sameLink = (link) => String(link).trim().replace(/\/+$/, "");
+
+app.loadLink = async (link, { force = false } = {}) => {
+  if (!force && !app.modelLoad && app.ai.model?.link === sameLink(link)) return;
+  await app.loadModel((options) => linkModel(link, options));
+  if (app.ai.model) app.ai.model.link = sameLink(link);
+};
+
+app.chooseZIP = () =>
+  new Promise((resolve, reject) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".zip";
+    input.oncancel = () => reject(new Cancelled());
+    input.onchange = async () => {
+      try {
+        if (!input.files[0]) throw new Cancelled();
+        if (input.files[0].size > 128 * 1024 * 1024)
+          throw Error("模型超過 128 MB");
+        await app.loadModel(async (options) => {
+          options.onProgress("正在讀取 ZIP 模型檔案");
+          return unzipModel(await input.files[0].arrayBuffer());
+        });
+        resolve();
+      } catch (e) {
+        reject(e);
+      }
+    };
+    input.click();
+  });
+
+app.refresh = () => app.vm?.runtime.requestToolboxExtensionsUpdate();
+
+function handleStorageInit(storage) {
+  // Serve all Scratch sprite/backdrop/costume/sound library assets 100% locally for offline classrooms
+  storage.addWebStore(
+    [
+      storage.AssetType.ImageVector,
+      storage.AssetType.ImageBitmap,
+      storage.AssetType.Sound,
+    ],
+    (asset) => `./static/assets/${asset.assetId}.${asset.dataFormat}`,
+  );
+
+  // Override default project (ID 0) with YZESBlock's custom pistachio stage & animated mascots
+  const defaultBundle = __YZES_DEFAULT_PROJECT__;
+  const storeCustomDefault = () => {
+    const encoder = new TextEncoder();
+    for (const pid of [0, "0"]) {
+      storage.builtinHelper._store(
+        storage.AssetType.Project,
+        storage.DataFormat.JSON,
+        JSON.stringify(defaultBundle.project),
+        pid,
+      );
+    }
+    for (const asset of defaultBundle.assets) {
+      storage.builtinHelper._store(
+        storage.AssetType.ImageVector,
+        storage.DataFormat.SVG,
+        encoder.encode(asset.svg),
+        asset.id,
+      );
+    }
+  };
+  const origCache = storage.cacheDefaultProject.bind(storage);
+  storage.cacheDefaultProject = () => {
+    origCache();
+    storeCustomDefault();
+  };
+  storeCustomDefault();
+}
+
+function handleVmInit(vm) {
+  if (app.vm) return;
+  app.vm = vm;
+  app.stageEvents = [];
+  app.hardwareThreads = new Set();
+  app.media = new Media();
+
+  for (const event of ["webglcontextlost", "webglcontextrestored"]) {
+    document.addEventListener(
+      event,
+      (e) => {
+        if (e.target !== vm.runtime.renderer?._gl?.canvas) return;
+        const lost = event === "webglcontextlost";
+        app.stageEvents.push(
+          new Date().toLocaleTimeString() +
+            (lost ? " 舞台繪圖中斷" : " 舞台繪圖連線恢復"),
+        );
+        if (app.stageEvents.length > 8) app.stageEvents.shift();
+        if (lost) {
+          if (!app.flashing && app.ai.model) vm.stopAll();
+          app.notify("舞台繪圖中斷。請先儲存作品；若舞台仍是空白，再重新開啟作品。");
+        }
+      },
+      true,
+    );
+  }
+
+  applyBlockTheme(null, vm.runtime);
+
+  app.ai.beforeSwap = () => {
+    for (const label of app.ai.model?.labels || []) app.classHistory.add(label);
+    return app.media.microphoneOff();
+  };
+
+  app.board.onDisconnect = () => {
+    app.board.firmwareBlocked = true;
+    app.board.painted = null;
+    app.board.liveAt = 0;
+    app.board.queue.cancel();
+    for (const thread of app.hardwareThreads) {
+      if (vm.runtime.threads.includes(thread)) vm.runtime._stopThread(thread);
+    }
+    app.hardwareThreads.clear();
+    app.ui?.update();
+  };
+
+  const getBlocksXML = vm.runtime.getBlocksXML.bind(vm.runtime);
+  vm.runtime.getBlocksXML = (target) =>
+    getBlocksXML(target).map((item) =>
+      item.id === "classroom5016"
+        ? { ...item, xml: labelHardwareXML(item.xml) }
+        : item.id === "classroomAI"
+          ? { ...item, xml: labelAIXML(item.xml) }
+          : item,
+    );
+
+  vm.runtime.on("PROJECT_STOP_ALL", () => {
+    app.ai.stop();
+    app.media.stop().catch(() => {});
+    if (session.mode === "disconnected" || app.board.firmwareBlocked) {
+      app.board.buzzerEpoch++;
+      app.board.queue.cancel();
+      app.stopPromise = app.board.queue.tail;
+    } else {
+      app.stopPromise = app.board.stop();
+    }
+    app.stopPromise.catch((e) => {
+      if (!(e instanceof Cancelled)) app.notify(e.message);
+    });
+  });
+
+  // Save AI model assets inside .sb3
+  const saveSb3 = vm.saveProjectSb3.bind(vm);
+  vm.saveProjectSb3 = async (...args) => {
+    const model = app.ai.model;
+    return saveModelToProject(await saveSb3(...args), model);
+  };
+
+  // Load .sb3 with automatic legacy NKNU 5016B block migration, WebGL skin cleanup, and AI model restore
+  const origLoadProject = vm.loadProject.bind(vm);
+  let loadEpoch = 0;
+  let projectQueue = Promise.resolve();
+
+  const openProject = async (epoch, rawInput, args) => {
+    if (epoch !== loadEpoch) throw new Cancelled();
+    let candidate;
+    try {
+      const migrated = await migrateProjectInput(rawInput);
+      const input = migrated.input;
+
+      const files = await readProjectModel(rawInput);
+      if (files) {
+        app.notify("正在準備作品裡的 AI 模型，請稍候…");
+        candidate = await createModel(files, app.media);
+      }
+      if (epoch !== loadEpoch) throw new Cancelled();
+
+      vm.stopAll();
+      app.classHistory = new Set(await readProjectClassSelections(input));
+
+      const renderer = vm.runtime.renderer;
+      const costumeIds = () =>
+        new Set(
+          vm.runtime.targets.flatMap((t) =>
+            (t.sprite?.costumes || []).map((c) => c.skinId),
+          ),
+        );
+      const previous = costumeIds();
+      try {
+        await origLoadProject(input, ...args);
+      } finally {
+        const retained = costumeIds();
+        for (const d of Object.values(renderer?._allDrawables || {})) {
+          if (d?.skin) retained.add(d.skin.id);
+        }
+        for (const id of previous) {
+          if (renderer?._allSkins?.[id] && !retained.has(id)) {
+            renderer.destroySkin(id);
+          }
+        }
+      }
+
+      if (candidate) {
+        const pending = candidate;
+        candidate = null;
+        await app.ai.replace(async () => pending);
+      } else {
+        await app.ai.reset();
+      }
+
+      if (migrated.convertedCount > 0 || migrated.warnings.length > 0) {
+        const msg = [
+          migrated.convertedCount > 0
+            ? `已自動升級 ${migrated.convertedCount} 個舊版 5016B 積木`
+            : "",
+          migrated.warnings.length > 0
+            ? `${migrated.warnings.length} 種非 5016B 舊積木已轉為安全佔位`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("；");
+        app.notify(msg);
+      }
+
+      app.refresh();
+    } catch (e) {
+      candidate?.dispose();
+      if (!(e instanceof Cancelled)) app.notify("開啟作品失敗：" + e.message);
+      throw e;
+    }
+  };
+
+  vm.loadProject = (input, ...args) => {
+    const epoch = ++loadEpoch;
+    const result = projectQueue.then(() => openProject(epoch, input, args));
+    projectQueue = result.catch(() => {});
+    return result;
+  };
+
+  // Register first-party YZESBlock extensions immediately so default & loaded projects resolve opcodes
+  for (const ext of extensions(app)) {
+    const service = vm.extensionManager._registerInternalExtension(ext);
+    vm.extensionManager._loadedExtensions.set(ext.getInfo().id, service);
+  }
+
+  setTimeout(() => {
+    app.ui = buildUI(app);
+    app.refresh();
+    window.dispatchEvent(new Event("yzesblock-ready"));
+  }, 0);
+}
+
+window.YZESBlock = app;
+window.NKNUCustomize = app;
+
+// Mount official Scratch 3 GUI
+const mountTarget = document.getElementById("app") || (() => {
+  const el = document.createElement("div");
+  el.id = "app";
+  document.body.append(el);
+  return el;
+})();
+
+const GUI = typeof ScratchGUI === "function" ? ScratchGUI : ScratchGUI.default;
+const { AppStateHOC, setAppElement } = ScratchGUI;
+setAppElement?.(mountTarget);
+const WrappedGUI = AppStateHOC(GUI);
+
+ReactDOM.render(
+  React.createElement(WrappedGUI, {
+    projectId: 0,
+    canEditTitle: true,
+    canCreateNew: true,
+    canSave: false,
+    showComingSoon: false,
+    isScratchDesktop: false,
+    showTelemetryModal: false,
+    isTelemetryEnabled: false,
+    basePath: "./",
+    onStorageInit: handleStorageInit,
+    onVmInit: handleVmInit,
+  }),
+  mountTarget,
+);
+
+// Register offline PWA service worker when served over HTTPS or localhost
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}

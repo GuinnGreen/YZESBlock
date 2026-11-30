@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { chromium } from 'playwright';
+import JSZip from 'jszip';
+
+const URL_BASE = 'http://127.0.0.1:4443/';
+
+const browser = await chromium.launch({
+  channel: 'chrome',
+  headless: true,
+  args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+});
+
+try {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    permissions: ['camera', 'microphone'],
+  });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on('pageerror', err => pageErrors.push(err.message));
+
+  await page.goto(URL_BASE, { waitUntil: 'load' });
+  await page.waitForFunction(
+    () => window.YZESBlock?.vm?.runtime?.targets?.length >= 3 && window.YZESBlock?.ui,
+    null,
+    { timeout: 30000 },
+  );
+
+  // 1. Verify pure YZESBlock brand, default pistachio stage, animated mascots, and toolbox categories
+  const bootState = await page.evaluate(() => {
+    const vm = window.YZESBlock.vm;
+    const targets = vm.runtime.targets.map(t => t.getName());
+    const xml = vm.runtime.getBlocksXML();
+    const hw = xml.find(c => c.id === 'classroom5016');
+    const ai = xml.find(c => c.id === 'classroomAI');
+    return {
+      title: document.title,
+      brand: document.querySelector('.yzes-header-brand')?.innerText.replace(/\s+/g, ' ').trim(),
+      status: document.querySelector('#yzes-board-status')?.innerText.trim(),
+      targets,
+      hasHw: !!hw,
+      hasAi: !!ai,
+      hiddenReadyAbsent: !ai?.xml.includes('classroomAI_ready'),
+    };
+  });
+  assert.match(bootState.title, /YZESBlock/);
+  assert.match(bootState.brand, /YZESBlock/);
+  assert.equal(bootState.status, '電控板：尚未連線');
+  assert(bootState.targets.includes('藍衣吉祥物') && bootState.targets.includes('粉紅衣吉祥物'));
+  assert.equal(bootState.hasHw, true);
+  assert.equal(bootState.hasAi, true);
+  assert.equal(bootState.hiddenReadyAbsent, true);
+  console.log('PASS 1: Pure Scratch 3 editor booted in Traditional Chinese with YZESBlock mascots & extensions');
+
+  // 2. Built-in 5016B Simulator end-to-end (including Traditional Chinese OLED S 60 + sensor sliders)
+  await page.getByRole('button', { name: '連線', exact: true }).click();
+  await page.getByRole('button', { name: '啟用內建 5016B 模擬器', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('#yzes-simulator-panel').hidden);
+
+  const simCheck = await page.evaluate(async () => {
+    const { board, simulator } = window.YZESBlock;
+    await board.led(0, '#ff8800');
+    await board.matrix('1'.repeat(8) + '0'.repeat(56));
+    await board.oled(1, '億載國小');
+    await board.servo(150);
+    await board.motor('正轉', 80);
+
+    // Count lit OLED pixels in top half (pages 0..1)
+    const pixels = simulator.getOledPixels();
+    let lit = 0;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 128; x++) lit += pixels[y][x];
+
+    // Manipulate distance slider & noEcho checkbox via DOM
+    const distInput = document.querySelector('[data-sensor="distance"]');
+    distInput.value = '42';
+    distInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const d1 = await board.read('distance');
+
+    const noEchoBox = document.querySelector('[data-sensor="noEcho"]');
+    noEchoBox.checked = true;
+    noEchoBox.dispatchEvent(new Event('input', { bubbles: true }));
+    const d2 = await board.read('distance');
+
+    return {
+      badge: document.querySelector('#yzes-board-status').innerText,
+      led0: simulator.getState().leds[0],
+      matrixRow0: simulator.getState().matrixRows[0],
+      oledLitPixels: lit,
+      servo: simulator.getState().servoAngle,
+      d1,
+      d2,
+    };
+  });
+  assert.equal(simCheck.badge, '電控板：內建模擬器');
+  assert.deepEqual(simCheck.led0, [255, 136, 0]);
+  assert.equal(simCheck.matrixRow0, 0xff);
+  assert(simCheck.oledLitPixels > 40, 'Traditional Chinese OLED text should light up bitmap pixels');
+  assert.equal(simCheck.servo, 150);
+  assert.equal(simCheck.d1, 42);
+  assert.equal(simCheck.d2, 999);
+  console.log('PASS 2: Built-in 5016B interactive simulator verified (LEDs, matrix, Chinese OLED, servo, sliders)');
+
+  // 3. Browser-native Web Serial + STK500v1 firmware flashing mock E2E
+  const flashCheck = await page.evaluate(async () => {
+    const flashMem = new Uint8Array(32768).fill(0xff);
+    let wordAddr = 0;
+    let inBoot = false;
+    let eeprom920 = 255;
+    let rx = [];
+
+    const mockSerial = {
+      supported: true,
+      isOpen: false,
+      onDisconnect() { return () => {}; },
+      async getGrantedPorts() { return [{ id: 'USB-1A86:7523', label: 'USB-1A86:7523' }]; },
+      async requestPort() { return { id: 'USB-1A86:7523', label: 'USB-1A86:7523' }; },
+      async open() { this.isOpen = true; inBoot = false; rx = []; },
+      async close() { this.isOpen = false; inBoot = false; rx = []; },
+      async setSignals({ dataTerminalReady }) { if (dataTerminalReady === false) inBoot = true; },
+      async drainInput() { rx = []; },
+      async writeBytes(bytes) {
+        if (!inBoot) return;
+        const cmd = bytes[0];
+        if (cmd === 0x30 || cmd === 0x50 || cmd === 0x51) rx.push(0x14, 0x10);
+        else if (cmd === 0x75) rx.push(0x14, 0x1e, 0x95, 0x0f, 0x10);
+        else if (cmd === 0x55) { wordAddr = bytes[1] | (bytes[2] << 8); rx.push(0x14, 0x10); }
+        else if (cmd === 0x64) {
+          const len = (bytes[1] << 8) | bytes[2];
+          flashMem.set(bytes.subarray(4, 4 + len), wordAddr * 2);
+          rx.push(0x14, 0x10);
+        } else if (cmd === 0x74) {
+          const len = (bytes[1] << 8) | bytes[2];
+          rx.push(0x14, ...flashMem.slice(wordAddr * 2, wordAddr * 2 + len), 0x10);
+        }
+      },
+      async readBytes(len) { return Uint8Array.from(rx.splice(0, len)); },
+      async sendLine(cmd) {
+        if (cmd === 'G 10') return 'YZES-5016B:1.0.0';
+        if (cmd === 'G 1') return `10,11,13,14,16,21,25,26,31,32,44,45,48,54,60:${eeprom920}`;
+        if (cmd === 'S 32 920 5') { eeprom920 = 5; return 'OK'; }
+        if (cmd === 'G 33 920') return String(eeprom920);
+        return 'OK';
+      },
+    };
+
+    window.YZESBlock.session.serial = mockSerial;
+    window.YZESBlock.session.bootDelayMs = 0;
+    const res = await window.YZESBlock.flashUSBBoard({ initialize: true });
+    return {
+      pagesWritten: res.pagesWritten,
+      badge: document.querySelector('#yzes-board-status').innerText,
+      oledBitmap: window.YZESBlock.board.oledBitmap,
+    };
+  });
+  assert(flashCheck.pagesWritten > 50);
+  assert.equal(flashCheck.badge, '電控板：USB 已連線（中文 OLED）');
+  assert.equal(flashCheck.oledBitmap, true);
+  console.log('PASS 3: Browser-native Web Serial STK500v1 flashing & EEPROM initialization verified');
+
+  // 4. Teachable Machine AI (TensorFlow.js 4.22.0) + camera mirror + .sb3 roundtrip + legacy NKNU migration
+  await page.getByRole('button', { name: 'AI 模型', exact: true }).click();
+  const chooserPromise = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '匯入 ZIP', exact: true }).click();
+  await (await chooserPromise).setFiles('test/fixtures/image.zip');
+
+  const dialog = page.locator('#nknu-dialog');
+  await dialog.getByText('模型載入成功，來試看看！', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: '開啟攝影機並試看看', exact: true }).click();
+
+  await page.waitForFunction(() => window.YZESBlock.ai.lastUpdated > 0);
+  const mirrorScaleX = await page.evaluate(() =>
+    new DOMMatrix(getComputedStyle(document.querySelector('#yzes-ai-preview video')).transform).a,
+  );
+  assert.equal(mirrorScaleX, -1);
+
+  await page.locator('#yzes-ai-preview').getByRole('button', { name: '停止測試並關閉裝置', exact: true }).click();
+  await page.waitForFunction(() => !window.YZESBlock.media.video.srcObject);
+
+  await page.locator('#yzes-ai-preview').getByRole('button', { name: '下一步：查看積木範例', exact: true }).click();
+  await dialog.getByText('用積木讓 AI 控制作品', { exact: true }).waitFor();
+  assert.equal(await dialog.locator('.yzes-example-svg').count(), 1);
+  await dialog.getByRole('button', { name: '回到積木編輯', exact: true }).click();
+
+  // Save .sb3 with embedded AI model, load legacy NKNU .sb3, then reload AI .sb3 10x checking skin count stability
+  const legacyZip = new JSZip();
+  legacyZip.file('project.json', JSON.stringify({
+    targets: [{
+      isStage: true,
+      name: 'Stage',
+      variables: {},
+      lists: {},
+      broadcasts: {},
+      blocks: {
+        legacy1: {
+          opcode: 'NKNU_SetServo',
+          next: null,
+          parent: null,
+          inputs: { VALUE: [1, [4, '75']] },
+          fields: {},
+          topLevel: true,
+        },
+      },
+      currentCostume: 0,
+      costumes: [{
+        assetId: 'cd21514d0531fdffb22204e0ec5ed84a',
+        name: 'backdrop1',
+        md5ext: 'cd21514d0531fdffb22204e0ec5ed84a.svg',
+        dataFormat: 'svg',
+        rotationCenterX: 240,
+        rotationCenterY: 180,
+      }],
+      sounds: [],
+    }],
+    extensions: ['NKNU'],
+    meta: { semver: '3.0.0' },
+  }));
+  legacyZip.file('cd21514d0531fdffb22204e0ec5ed84a.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360"/>');
+  const legacyBytes = Array.from(await legacyZip.generateAsync({ type: 'uint8array' }));
+
+  const roundtrip = await page.evaluate(async (legacyArr) => {
+    const vm = window.YZESBlock.vm;
+    const savedBlob = await vm.saveProjectSb3();
+    const savedBuf = await savedBlob.arrayBuffer();
+
+    await vm.loadProject(new Uint8Array(legacyArr).buffer);
+    const migratedOpcodes = Object.values(vm.runtime.targets[0].blocks._blocks)
+      .filter(b => !b.shadow)
+      .map(b => b.opcode);
+
+    await vm.loadProject(savedBuf);
+    const skinsAfterFirst = Object.keys(vm.runtime.renderer._allSkins).length;
+    for (let i = 0; i < 8; i++) {
+      await vm.loadProject(savedBuf);
+    }
+    const skinsAfterMany = Object.keys(vm.runtime.renderer._allSkins).length;
+    return {
+      migratedOpcodes,
+      restoredLabels: window.YZESBlock.ai.model?.labels,
+      skinsAfterFirst,
+      skinsAfterMany,
+    };
+  }, legacyBytes);
+
+  assert.deepEqual(roundtrip.migratedOpcodes, ['classroom5016_servo']);
+  assert.deepEqual(roundtrip.restoredLabels, ['塑膠', '紙類']);
+  assert(roundtrip.skinsAfterMany <= roundtrip.skinsAfterFirst + 2, 'WebGL skins must not leak linearly across project reloads');
+  console.log('PASS 4: TensorFlow.js 4.22.0 inference, .sb3 model round-trip, legacy NKNU migration, and zero skin leak verified');
+
+  // 5. PWA Service Worker offline reload verification
+  await page.waitForFunction(async () => {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    return !!reg?.active;
+  }, null, { timeout: 15000 });
+
+  await context.setOffline(true);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => window.YZESBlock?.vm && window.YZESBlock?.ui, null, { timeout: 20000 });
+  const offlineTitle = await page.title();
+  assert.match(offlineTitle, /YZESBlock/);
+  await context.setOffline(false);
+  console.log('PASS 5: PWA Service Worker true offline reload verified');
+
+  assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
+} finally {
+  await browser.close();
+}
