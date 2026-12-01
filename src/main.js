@@ -76,7 +76,7 @@ app.notify = (message) => {
   if (message === "請先連接 5016B") {
     if (app.connectionNotice && Date.now() - app.connectionNotice < 10000) return;
     app.connectionNotice = Date.now();
-    message = "請先連接 5016B：點選上方「連線」可連接 USB 電控板或開啟內建模擬器";
+    message = "請先連接 5016B：點選右上角「電控板」狀態按鈕可連接 USB 電控板或開啟內建模擬器";
   }
   if (message === lastMessage && Date.now() - lastAt < 3000) return;
   lastMessage = message;

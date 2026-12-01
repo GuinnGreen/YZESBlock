@@ -83,7 +83,7 @@ try {
   assert.deepEqual(projectWrites, []);
 
   // 2. Built-in 5016B Simulator end-to-end (including Traditional Chinese OLED S 60 + sensor sliders)
-  await page.getByRole('button', { name: '連線', exact: true }).click();
+  await page.locator('#yzes-board-status').click();
   await page.getByRole('button', { name: '啟用內建 5016B 模擬器', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('#yzes-simulator-panel').hidden);
 

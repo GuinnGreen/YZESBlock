@@ -452,7 +452,7 @@ export function buildUI(app) {
     const content = document.createElement("div");
     content.innerHTML = `
       <p><strong>YZESBlock ${app.version}</strong> 由台南市億載國小資訊團隊設計，採用 100% 開源架構與瀏覽器原生 Web Serial 技術，免安裝背景程式即可控制 5016B 電控板與執行 Teachable Machine AI 推論。</p>
-      <p><strong>1. 連接電控板或模擬器</strong>：點選上方「連線」，可透過 USB 直接連接實體 5016B，或開啟「內建 5016B 模擬器」在畫面右側即時測試燈條、矩陣、中文 OLED、馬達與所有感測器滑桿。</p>
+      <p><strong>1. 連接電控板或模擬器</strong>：點選右上角「電控板」狀態按鈕，可透過 USB 直接連接實體 5016B，或開啟「內建 5016B 模擬器」在畫面右側即時測試燈條、矩陣、中文 OLED、馬達與所有感測器滑桿。</p>
       <p><strong>2. AI 模型與離線保存</strong>：點選「AI 模型」貼上 Teachable Machine 共用連結或匯入 ZIP。透過「檔案 → 下載到你的電腦」儲存 <code>.sb3</code> 時，AI 模型會一併封裝進檔案中，斷網也能直接開啟推論。</p>
       <p><strong>3. 舊作品自動升級</strong>：直接開啟舊版教室作品或原版 NKNUBLOCK 的 5016B <code>.sb3</code> 作品時，系統會自動將相容的舊硬體積木升級為 YZESBlock「電控板」積木。</p>
       <p><small>開源授權：本專案基於 Scratch Foundation 開源元件（AGPL-3.0）與 TensorFlow.js（Apache-2.0）建置。</small></p>
@@ -496,7 +496,6 @@ export function buildUI(app) {
     navGroup.className = "yzes-menubar-group";
 
     for (const [label, handler] of [
-      ["連線", openConnectionMenu],
       ["AI 模型", () => openModelDialog()],
       ["教師工具", openTeacherMenu],
       ["說明", openHelp],
