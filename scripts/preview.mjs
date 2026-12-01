@@ -4,6 +4,8 @@ import path from "node:path";
 
 const root = path.resolve("dist");
 const port = Number(process.env.PORT || 4443);
+// Serve under a sub-path (e.g. BASE_PATH=/YZESBlock) to mimic https://user.github.io/YZESBlock/
+const basePath = (process.env.BASE_PATH || "").replace(/\/+$/, "");
 
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -30,6 +32,14 @@ http
       let pathname = decodeURIComponent(
         new URL(req.url.replace(/^\/+/, "/"), "http://localhost").pathname,
       );
+      if (basePath) {
+        if (pathname !== basePath && !pathname.startsWith(basePath + "/")) {
+          res.writeHead(404);
+          res.end("Not found");
+          return;
+        }
+        pathname = pathname.slice(basePath.length) || "/";
+      }
       if (pathname.endsWith("/")) pathname += "index.html";
       const file = path.resolve(root, "." + pathname);
       if (!file.startsWith(root + path.sep) && file !== path.join(root, "index.html")) {

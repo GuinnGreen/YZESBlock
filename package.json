@@ -11,7 +11,7 @@
     "package:pwa": "npm run build && node scripts/package-pwa.mjs",
     "desktop:dev": "npx @tauri-apps/cli dev",
     "desktop:build": "npx @tauri-apps/cli build",
-    "test:browser": "node test/browser-yzesblock.mjs",
+    "test:browser": "node test/browser-yzesblock.mjs && node test/browser-subpath.mjs",
     "build:firmware": "bash scripts/build-firmware.sh",
     "test:firmware": "node test/firmware/compare.mjs"
   },

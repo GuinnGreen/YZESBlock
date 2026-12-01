@@ -32,6 +32,27 @@ for (const workerFile of [
   );
 }
 
+// scratch-gui embeds scratch-storage, whose asset-download worker is a separate file that the
+// scratch-gui package does not ship. Without it every library costume/sound fetch has no worker.
+const scratchGuiSource = await fs.readFile(
+  path.join(scratchDist, "scratch-gui.js"),
+  "utf8",
+);
+const fetchWorkerMatches = [
+  ...new Set(
+    [...scratchGuiSource.matchAll(/chunks\/(fetch-worker\.[0-9a-f]+\.js)/g)].map(
+      (m) => m[1],
+    ),
+  ),
+];
+if (fetchWorkerMatches.length !== 1)
+  throw Error("Expected exactly one fetch-worker chunk reference in scratch-gui");
+const fetchWorkerName = fetchWorkerMatches[0];
+await fs.copyFile(
+  path.resolve("node_modules/scratch-storage/dist/web/chunks", fetchWorkerName),
+  path.join(out, "chunks", fetchWorkerName),
+);
+
 // 2. Copy YZESBlock classroom assets & PoseNet offline weights & 5016B firmware
 await fs.mkdir(path.join(out, "classroom-assets"), { recursive: true });
 for (const assetName of ["yzes-logo.gif", "yzes-app-icon.png"]) {
@@ -106,19 +127,27 @@ const defaultBundle = {
   assets: [{ id: stageId, svg: stageSVG }, ...mascots.assets],
 };
 
+// scratch-storage is pre-bundled with an absolute worker path ("/chunks/..."), which breaks on any
+// site served from a sub-path such as https://user.github.io/YZESBlock/. Make it page-relative.
+const relativeWorkerPath = {
+  name: "relative-fetch-worker-path",
+  setup(b) {
+    b.onLoad({ filter: /scratch-gui[\\/]dist[\\/]scratch-gui\.js$/ }, async (args) => {
+      const source = await fs.readFile(args.path, "utf8");
+      const pattern = /(__nested_webpack_require_\d+__\.p=)"\/"/g;
+      const count = [...source.matchAll(pattern)].length;
+      if (count !== 1)
+        throw Error(`Expected one absolute worker publicPath in scratch-gui, found ${count}`);
+      return { contents: addBoardMatrixField(source).replace(pattern, '$1"./"'), loader: "js" };
+    });
+  },
+};
+
 // 4. Bundle application with esbuild (zero NKNUBLOCK code)
 await build({
   entryPoints: ["src/main.js"],
-  plugins: [{
-    name: "board-matrix-field",
-    setup(builder) {
-      builder.onLoad({filter: /scratch-gui[\\/]dist[\\/]scratch-gui\.js$/}, async ({path}) => ({
-        contents: addBoardMatrixField(await fs.readFile(path, "utf8")),
-        loader: "js",
-      }));
-    },
-  }],
   bundle: true,
+  plugins: [relativeWorkerPath],
   define: {
     __YZES_VERSION__: JSON.stringify(release.version),
     __YZES_BUILD__: JSON.stringify(builtAt),
@@ -205,6 +234,7 @@ const precacheList = [
   `./${scriptFile}`,
   `./${styleFile}`,
   "./extension-worker.js",
+  `./chunks/${fetchWorkerName}`,
   "./classroom-assets/yzes-logo.gif",
   "./classroom-assets/yzes-app-icon.png",
   "./classroom-assets/posenet/model.json",

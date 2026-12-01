@@ -472,6 +472,13 @@ export function buildUI(app) {
     const scratchLogo = menuBar.querySelector('[class*="menu-bar_scratch-logo_"]');
     if (scratchLogo) scratchLogo.style.display = "none";
 
+    // Localize Scratch GUI's English "Settings" label into Traditional Chinese
+    for (const span of menuBar.querySelectorAll("span")) {
+      if (span.textContent.trim() === "Settings") {
+        span.textContent = "設定";
+      }
+    }
+
     const mainMenu = menuBar.querySelector('[class*="menu-bar_main-menu_"]') || menuBar;
     const brandBox = document.createElement("div");
     brandBox.className = "yzes-header-brand";

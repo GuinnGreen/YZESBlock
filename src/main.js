@@ -281,15 +281,11 @@ app.chooseZIP = () =>
 app.refresh = () => app.vm?.runtime.requestToolboxExtensionsUpdate();
 
 function handleStorageInit(storage) {
-  // Serve all Scratch sprite/backdrop/costume/sound library assets 100% locally for offline classrooms
-  storage.addWebStore(
-    [
-      storage.AssetType.ImageVector,
-      storage.AssetType.ImageBitmap,
-      storage.AssetType.Sound,
-    ],
-    (asset) => `./static/assets/${asset.assetId}.${asset.dataFormat}`,
-  );
+  // Passing our own onStorageInit replaces scratch-gui's default one, so the official asset
+  // sources must be registered here. The sprite/backdrop/costume/sound library files (named by
+  // md5) are NOT shipped inside the scratch-gui package; they are fetched from Scratch's CDN on
+  // first use. Only the AI model, PoseNet weights, firmware and the editor itself work offline.
+  storage.addOfficialScratchWebStores();
 
   // Override default project (ID 0) with YZESBlock's custom pistachio stage & animated mascots
   const defaultBundle = __YZES_DEFAULT_PROJECT__;
