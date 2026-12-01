@@ -378,6 +378,139 @@ export function buildUI(app) {
     });
   }
 
+  // 3.5 Standalone Arduino Upload Dialog (on-demand button)
+  function openStandaloneDialog() {
+    panel("燒錄獨立執行（免電腦獨立運作）");
+    const intro = document.createElement("p");
+    intro.textContent =
+      "平常可直接使用電腦連線模式；需要讓 Arduino 拔掉電腦獨立運作（例如改接行動電源）時，再按下方按鈕將目前「當綠旗被點擊」的電控板積木寫入板子。";
+    dialog.append(intro);
+
+    const compiled = app.compileStandalone();
+    const summary = document.createElement("pre");
+    const connText =
+      app.session.mode === "physical"
+        ? `USB 已連線（${app.session.activePort || "5016B"}${app.standaloneVmCapable ? " · 支援獨立執行" : " · 需先升級韌體"}）`
+        : "尚未連接實體 USB 電控板（按下按鈕時會自動連接）";
+    const lines = [`連線狀態：${connText}`];
+    if (compiled.ok) {
+      lines.push(
+        `編譯狀態：可燒錄（${compiled.stats.blocks} 個積木 · ${compiled.stats.bytes} / ${compiled.stats.maxBytes} 位元組 · 使用 ${compiled.stats.variables} 個變數槽）`,
+      );
+    } else {
+      lines.push("編譯狀態：尚未通過檢查，請調整以下項目：");
+      for (const e of compiled.errors) lines.push(`  • ${e}`);
+    }
+    if (compiled.warnings.length) {
+      lines.push("提醒：");
+      for (const w of compiled.warnings) lines.push(`  • ${w}`);
+    }
+    summary.textContent = lines.join("\n");
+    dialog.append(summary);
+
+    const progressBox = document.createElement("div");
+    progressBox.className = "yzes-flash-progress";
+    progressBox.hidden = true;
+    const caption = document.createElement("div");
+    caption.className = "yzes-flash-caption";
+    const barOuter = document.createElement("div");
+    barOuter.style.cssText =
+      "height:10px;border-radius:6px;background:#dce4d4;overflow:hidden;";
+    const barInner = document.createElement("div");
+    barInner.style.cssText =
+      "height:100%;width:0%;background:#708f68;transition:width .2s ease;";
+    barOuter.append(barInner);
+    progressBox.append(caption, barOuter);
+    dialog.append(progressBox);
+
+    const actions = document.createElement("div");
+    actions.className = "yzes-firmware-actions";
+
+    const uploadBtn = document.createElement("button");
+    uploadBtn.className = "nknu-primary";
+    uploadBtn.disabled = !compiled.ok || !app.session.serial.supported;
+    const needsUpgradeNow =
+      app.session.mode === "physical" && !app.standaloneVmCapable;
+    uploadBtn.textContent = needsUpgradeNow
+      ? "升級韌體並燒錄獨立程式"
+      : app.session.mode === "physical"
+        ? "燒錄到 Arduino 並獨立執行"
+        : "連接 USB 並燒錄獨立執行";
+
+    const upgradeAndUploadBtn = document.createElement("button");
+    upgradeAndUploadBtn.className = "nknu-primary";
+    upgradeAndUploadBtn.textContent = "立即升級韌體並燒錄獨立程式";
+    upgradeAndUploadBtn.hidden = true;
+
+    const clearBtn = document.createElement("button");
+    clearBtn.textContent = "清除獨立程式（恢復純連線模式）";
+    clearBtn.disabled =
+      app.session.mode !== "physical" || !app.standaloneVmCapable;
+
+    const closeBtn = closeButton();
+    actions.append(uploadBtn, upgradeAndUploadBtn, clearBtn, closeBtn);
+    dialog.append(actions);
+
+    if (!app.session.serial.supported) {
+      const warn = document.createElement("p");
+      warn.className = "error";
+      warn.textContent =
+        "此瀏覽器不支援 Web Serial API，請使用 Chrome 或 Edge 連接實體 Arduino 進行燒錄。";
+      dialog.append(warn);
+    }
+
+    const runUpload = (upgradeFirmware) =>
+      action(async () => {
+        uploadBtn.disabled = true;
+        upgradeAndUploadBtn.disabled = true;
+        clearBtn.disabled = true;
+        closeBtn.disabled = true;
+        progressBox.hidden = false;
+        barInner.style.background = "#708f68";
+        barInner.style.width = "8%";
+        caption.textContent = "準備燒錄獨立執行程式…";
+        try {
+          await app.uploadStandalone({
+            upgradeFirmware,
+            onProgress: ({ percent = 0, message = "" }) => {
+              barInner.style.width = `${Math.max(5, Math.min(100, percent))}%`;
+              caption.textContent = message;
+            },
+          });
+          barInner.style.width = "100%";
+          upgradeAndUploadBtn.hidden = true;
+          clearBtn.disabled = false;
+        } catch (err) {
+          caption.textContent = "燒錄未完成：" + err.message;
+          barInner.style.background = "#b85c4f";
+          if (err.needsFirmwareUpgrade) {
+            upgradeAndUploadBtn.hidden = false;
+            upgradeAndUploadBtn.disabled = false;
+          }
+        } finally {
+          uploadBtn.disabled = !compiled.ok || !app.session.serial.supported;
+          closeBtn.disabled = false;
+          clearBtn.disabled =
+            app.session.mode !== "physical" || !app.standaloneVmCapable;
+        }
+      });
+
+    uploadBtn.onclick = runUpload(needsUpgradeNow);
+    upgradeAndUploadBtn.onclick = runUpload(true);
+    clearBtn.onclick = action(async () => {
+      clearBtn.disabled = true;
+      try {
+        await app.clearStandalone();
+        caption.textContent = "已清除板子內的獨立執行程式。";
+        progressBox.hidden = false;
+        barInner.style.width = "100%";
+      } finally {
+        clearBtn.disabled =
+          app.session.mode !== "physical" || !app.standaloneVmCapable;
+      }
+    });
+  }
+
   // 4. Teacher Tools Dialog
   function openTeacherMenu() {
     panel("教師工具");
@@ -427,6 +560,7 @@ export function buildUI(app) {
       `Web Serial 支援：${app.session.serial.supported ? "是" : "否"}`,
       `連線模式：${app.session.mode} (${app.session.activePort || "無"})`,
       `中文點陣 OLED 支援：${app.board.oledBitmap ? "是" : "否"}`,
+      `獨立執行燒錄支援：${app.standaloneVmCapable ? "是" : "否"}`,
       `TensorFlow.js：v${tf.version.tfjs} (Backend: ${tf.getBackend()}, Tensors: ${tf.memory().numTensors})`,
       `AI 模型：${app.ai.model ? `${app.ai.model.name} (${app.ai.model.type})` : "未載入"}`,
       `PWA 離線狀態：${swStatus}`,
@@ -496,6 +630,7 @@ export function buildUI(app) {
     navGroup.className = "yzes-menubar-group";
 
     for (const [label, handler] of [
+      ["燒錄獨立執行", openStandaloneDialog],
       ["AI 模型", () => openModelDialog()],
       ["教師工具", openTeacherMenu],
       ["說明", openHelp],
@@ -541,6 +676,7 @@ export function buildUI(app) {
 
   return {
     model: () => openModelDialog(),
+    standalone: openStandaloneDialog,
     aiExample,
     connection: openConnectionMenu,
     teacher: openTeacherMenu,

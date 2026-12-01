@@ -224,4 +224,78 @@ export class BoardSession {
     });
     return {port: id, info, ...flashResult};
   }
+
+  async getStandaloneStatus() {
+    const raw = (await this.sendCommand('G 70', {timeoutMs: 1800})).trim();
+    const parts = raw.split(',').map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) {
+      return {supported: false, hasProgram: false, running: false, length: 0};
+    }
+    return {
+      supported: true,
+      hasProgram: parts[0] === 1,
+      running: parts[1] === 1,
+      length: parts[2],
+    };
+  }
+
+  async uploadStandaloneProgram(compiled, {start = true, onProgress = () => {}} = {}) {
+    if (!compiled?.ok || !compiled.hexChunks?.length) {
+      throw Error(compiled?.errors?.[0] || '沒有可燒錄的積木程式內容。');
+    }
+    if (this.mode === 'disconnected') {
+      throw Error('請先連接 5016B 電控板再燒錄獨立執行程式。');
+    }
+    onProgress({stage: 'stop', percent: 5, message: '正在停止板子上的舊程式…'});
+    const stopReply = (await this.sendCommand('S 71 0', {timeoutMs: 2500})).trim();
+    if (stopReply !== 'OK') {
+      throw Error('這片 5016B 韌體尚未支援獨立執行模式，請先點選「更新 5016B 韌體」再試一次。');
+    }
+
+    const total = compiled.hexChunks.length;
+    for (let i = 0; i < total; i++) {
+      const chunk = compiled.hexChunks[i];
+      const percent = Math.round(10 + ((i + 1) / total) * 75);
+      onProgress({
+        stage: 'write',
+        percent,
+        message: `正在寫入獨立執行程式（${i + 1}/${total}）…`,
+      });
+      const res = (await this.sendCommand(chunk.command, {timeoutMs: 3000})).trim();
+      if (res !== 'OK') {
+        throw Error(`寫入第 ${i + 1} 段程式失敗（${res || '無回應'}）`);
+      }
+    }
+
+    onProgress({stage: 'verify', percent: 92, message: '正在核對板子內的程式校驗碼…'});
+    const status = await this.getStandaloneStatus();
+    if (!status.hasProgram || status.length !== compiled.bytecode.length) {
+      throw Error('寫入後校驗失敗，請確認 USB 線連接穩定後再試一次。');
+    }
+
+    if (start) {
+      onProgress({stage: 'start', percent: 96, message: '正在啟動獨立執行程式…'});
+      const runReply = (await this.sendCommand('S 71 1', {timeoutMs: 2500})).trim();
+      if (runReply !== 'OK') throw Error('獨立執行程式啟動失敗。');
+    }
+
+    onProgress({
+      stage: 'done',
+      percent: 100,
+      message: '燒錄完成！現在拔掉 USB 線、改接行動電源也能獨立執行。',
+    });
+    return {bytes: compiled.bytecode.length, started: start};
+  }
+
+  async stopStandalone() {
+    const reply = (await this.sendCommand('S 71 0', {timeoutMs: 2000})).trim();
+    if (reply !== 'OK') throw Error('無法停止獨立執行程式。');
+    return true;
+  }
+
+  async clearStandalone() {
+    const reply = (await this.sendCommand('S 71 2', {timeoutMs: 2000})).trim();
+    if (reply !== 'OK') throw Error('無法清除獨立執行程式。');
+    return true;
+  }
 }

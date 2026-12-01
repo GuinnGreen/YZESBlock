@@ -21,6 +21,10 @@ import { createSerialTransport } from "./transport/serial-transport.js";
 import { SimulatorTransport } from "./simulator/simulator-transport.js";
 import { BoardSession } from "./transport/board-session.js";
 import { migrateProjectInput } from "./migrator.js";
+import {
+  compileStandaloneTargets,
+  extractTargetsFromVM,
+} from "./standalone-compiler.js";
 
 // Ensure Traditional Chinese locale by default before AppStateHOC inspects window.location.search
 if (
@@ -57,6 +61,7 @@ const app = {
   blocks: null,
   ui: null,
   oledBitmapCapable: false,
+  standaloneVmCapable: false,
   flashing: false,
   detecting: false,
 };
@@ -101,6 +106,7 @@ session.onStateChange = ({ mode, reason }) => {
   }
   if (mode === "disconnected") {
     app.oledBitmapCapable = false;
+    app.standaloneVmCapable = false;
     app.board.firmwareBlocked = true;
     app.board.painted = null;
     app.board.liveAt = 0;
@@ -126,6 +132,7 @@ app.connectUSB = async ({ allowPrompt = true } = {}) => {
     const res = await session.autoConnect({ allowPrompt });
     if (res.connected) {
       app.oledBitmapCapable = !!res.info?.oledBitmap;
+      app.standaloneVmCapable = !!res.info?.standaloneVm;
       app.board.firmwareBlocked = false;
       app.board.mode = "physical";
       app.ui?.update();
@@ -154,6 +161,7 @@ app.selectNewUSBPort = async () => {
     throw Error(info.message + " 請從「教師工具」更新 5016B 韌體。");
   }
   app.oledBitmapCapable = !!info.oledBitmap;
+  app.standaloneVmCapable = !!info.standaloneVm;
   app.board.firmwareBlocked = false;
   app.board.mode = "physical";
   app.ui?.update();
@@ -164,6 +172,7 @@ app.connectSimulator = async () => {
   app.vm?.stopAll();
   await session.connectSimulator();
   app.oledBitmapCapable = true;
+  app.standaloneVmCapable = true;
   app.board.firmwareBlocked = false;
   app.board.mode = "simulator";
   app.ui?.update();
@@ -194,6 +203,7 @@ app.flashUSBBoard = async ({ portId = null, initialize = false, onProgress = () 
       onProgress,
     });
     app.oledBitmapCapable = !!res.info?.oledBitmap;
+    app.standaloneVmCapable = !!res.info?.standaloneVm;
     app.board.firmwareBlocked = false;
     app.board.mode = "physical";
     app.ui?.update();
@@ -203,6 +213,99 @@ app.flashUSBBoard = async ({ portId = null, initialize = false, onProgress = () 
     app.flashing = false;
     app.ui?.update();
   }
+};
+
+app.compileStandalone = () => {
+  const targets = extractTargetsFromVM(app.vm);
+  return compileStandaloneTargets(targets, { autoRun: true });
+};
+
+app.uploadStandalone = async ({ upgradeFirmware = false, onProgress = () => {} } = {}) => {
+  if (app.flashing || app.detecting) {
+    throw Error("正在處理電控板連線或燒錄，請稍候。");
+  }
+  const compiled = app.compileStandalone();
+  if (!compiled.ok) {
+    throw Error(compiled.errors[0] || "積木編譯失敗，請檢查不支援的積木。");
+  }
+  app.flashing = true;
+  try {
+    app.vm?.stopAll();
+    app.board.queue.cancel();
+    if (session.mode !== "physical") {
+      onProgress({ stage: "connect", percent: 5, message: "正在連接 USB 電控板…" });
+      const res = await session.autoConnect({ allowPrompt: true });
+      if (!res.connected) {
+        if (!upgradeFirmware) {
+          const err = Error("尚未偵測到支援獨立執行的 5016B 韌體，請先升級韌體。");
+          err.needsFirmwareUpgrade = true;
+          err.portId = res.port;
+          throw err;
+        }
+        const fw = await session.flashFirmware({
+          portId: res.port,
+          initialize: true,
+          onProgress: (p) =>
+            onProgress({
+              stage: "firmware",
+              percent: Math.round((p.percent || 0) * 0.7),
+              message: `升級韌體中：${p.message}`,
+            }),
+        });
+        app.oledBitmapCapable = !!fw.info?.oledBitmap;
+        app.standaloneVmCapable = !!fw.info?.standaloneVm;
+      } else {
+        app.oledBitmapCapable = !!res.info?.oledBitmap;
+        app.standaloneVmCapable = !!res.info?.standaloneVm;
+      }
+      app.board.firmwareBlocked = false;
+      app.board.mode = "physical";
+    }
+
+    if (!app.standaloneVmCapable) {
+      if (!upgradeFirmware) {
+        const err = Error("目前板子上的韌體版本較舊，尚未包含獨立執行引擎。");
+        err.needsFirmwareUpgrade = true;
+        err.portId = session.activePort;
+        throw err;
+      }
+      const fw = await session.flashFirmware({
+        portId: session.activePort,
+        initialize: false,
+        onProgress: (p) =>
+          onProgress({
+            stage: "firmware",
+            percent: Math.round((p.percent || 0) * 0.7),
+            message: `升級韌體中：${p.message}`,
+          }),
+      });
+      app.oledBitmapCapable = !!fw.info?.oledBitmap;
+      app.standaloneVmCapable = !!fw.info?.standaloneVm;
+    }
+
+    const result = await session.uploadStandaloneProgram(compiled, {
+      start: true,
+      onProgress: (p) =>
+        onProgress({
+          ...p,
+          percent: upgradeFirmware ? Math.round(70 + (p.percent || 0) * 0.3) : p.percent,
+        }),
+    });
+    app.notify(`獨立執行程式已燒錄完成（${result.bytes} 位元組）！`);
+    return result;
+  } finally {
+    app.flashing = false;
+    app.ui?.update();
+  }
+};
+
+app.clearStandalone = async () => {
+  if (app.flashing || app.detecting) throw Error("正在處理電控板，請稍候。");
+  if (session.mode === "disconnected") throw Error("請先連接 5016B 電控板。");
+  app.vm?.stopAll();
+  app.board.queue.cancel();
+  await session.clearStandalone();
+  app.notify("已清除板子內的獨立執行程式，恢復純電腦連線模式。");
 };
 
 // AI Model management

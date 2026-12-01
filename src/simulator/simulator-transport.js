@@ -54,7 +54,28 @@ export class SimulatorTransport {
     this.buzzerFreq = 0;
     this.digitalPins = new Map();
     this.pwmPins = new Map();
+    this.standaloneRunning = false;
     this._emit();
+  }
+
+  _inspectStandaloneEeprom() {
+    if (this.eeprom[0] !== 0x59 || this.eeprom[1] !== 0x5a || this.eeprom[2] !== 0x01) {
+      return { valid: false, length: 0 };
+    }
+    const len = this.eeprom[4] | (this.eeprom[5] << 8);
+    if (len === 0 || len > 892) return { valid: false, length: 0 };
+    let s1 = 0;
+    let s2 = 0;
+    for (let i = 2; i < 6; i++) {
+      s1 = (s1 + this.eeprom[i]) % 255;
+      s2 = (s2 + s1) % 255;
+    }
+    for (let i = 0; i < len; i++) {
+      s1 = (s1 + this.eeprom[8 + i]) % 255;
+      s2 = (s2 + s1) % 255;
+    }
+    const stored = this.eeprom[6] | (this.eeprom[7] << 8);
+    return { valid: stored === ((s2 << 8) | s1), length: len };
   }
 
   onChange(listener) {
@@ -126,7 +147,7 @@ export class SimulatorTransport {
     const parts = tail.trim().split(/\s+/).filter(Boolean);
     switch (id) {
       case 1:
-        return `10,11,13,14,16,21,25,26,31,32,44,45,48,54,60:${this.eeprom[920]}`;
+        return `10,11,13,14,16,21,25,26,31,32,44,45,48,54,60,70:${this.eeprom[920]}`;
       case 10:
         return 'YZES-5016B:1.0.0';
       case 12: {
@@ -157,6 +178,10 @@ export class SimulatorTransport {
       }
       case 48:
         return '00000000000000000000' + String(this.eeprom[920]);
+      case 70: {
+        const info = this._inspectStandaloneEeprom();
+        return `${info.valid ? 1 : 0},${this.standaloneRunning ? 1 : 0},${info.valid ? info.length : 0}`;
+      }
       case 91: {
         if (this.sensors.noEcho || this.sensors.distance <= 0) return '0.00';
         return Number(this.sensors.distance).toFixed(2);
@@ -293,6 +318,48 @@ export class SimulatorTransport {
         }
         this._emit();
         return 'OK';
+      }
+      case 70: {
+        // S 70 offset hex...
+        const off = Number(parts[0]);
+        const hex = parts[1] || '';
+        if (!Number.isInteger(off) || off < 0 || off >= 900 || !hex || hex.length % 2 !== 0) return 'ERR';
+        const count = hex.length / 2;
+        if (off + count > 900) return 'ERR';
+        this.standaloneRunning = false;
+        for (let i = 0; i < count; i++) {
+          const val = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+          if (Number.isNaN(val)) return 'ERR';
+          this.eeprom[off + i] = val;
+        }
+        return 'OK';
+      }
+      case 71: {
+        const mode = Number(parts[0]);
+        if (mode === 0) {
+          this.standaloneRunning = false;
+          this.motorSpeed = 0;
+          this.buzzerFreq = 0;
+          this._emit();
+          return 'OK';
+        }
+        if (mode === 1) {
+          const info = this._inspectStandaloneEeprom();
+          if (!info.valid) return 'ERR';
+          this.standaloneRunning = true;
+          this._emit();
+          return 'OK';
+        }
+        if (mode === 2) {
+          this.standaloneRunning = false;
+          this.eeprom[0] = 0xff;
+          this.eeprom[1] = 0xff;
+          this.motorSpeed = 0;
+          this.buzzerFreq = 0;
+          this._emit();
+          return 'OK';
+        }
+        return 'ERR';
       }
       case 90: {
         const speed = Math.max(-255, Math.min(255, Number(parts[2] || 0)));

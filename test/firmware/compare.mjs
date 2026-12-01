@@ -46,7 +46,7 @@ if (hasOriginal) {
 }
 // What only the new firmware has.
 const b = new Board(OURS);
-assert.equal(b.cmd('G 1'), '10,11,13,14,16,21,25,26,31,32,44,45,48,54,60:5\r\n');
+assert.equal(b.cmd('G 1'), '10,11,13,14,16,21,25,26,31,32,44,45,48,54,60,70:5\r\n');
 assert.equal(b.cmd('S 60 8 1 0x3C ff8101', 300), 'OK\r\n');
 assert.deepEqual([...b.oled[1].slice(7, 12)], [0, 0xff, 0x81, 0x01, 0]);
 assert.equal(b.cmd('S 60 120 3 0x3C ' + 'aa'.repeat(20), 300), 'OK\r\n');          // clipped at the right edge
@@ -56,5 +56,39 @@ assert(b.oled[0].slice(0, 64).every(v => v === 0x5a) && b.oled[0][64] === 0);
 assert.equal(b.cmd('S 60 0 4 0x3C ff', 300), 'ERR\r\n');
 assert.equal(b.cmd('S 60 0 0 0x3C ' + 'f'.repeat(400), 600), 'ERR\r\n');           // over-long line is refused whole
 assert.equal(b.cmd('G 10'), 'Arduino:3.1.0\r\n');
-console.log(failures ? `FAIL ${failures} difference(s)` : 'PASS firmware matches the original on shared commands; S 60 bitmap checks pass');
+
+// Standalone VM protocol & execution checks (capability 70)
+assert.equal(b.cmd('G 70'), '0,0,0\r\n');
+assert.equal(b.cmd('S 70 900 ff'), 'ERR\r\n');                                     // never allow writing near BOARD_TAG (920)
+assert.equal(b.cmd('S 71 1'), 'ERR\r\n');                                          // refuses to run empty/invalid EEPROM
+// Build a tiny standalone program: LED_RGB(idx=-1, r=12, g=34, b=56), WAIT_MS(50), JMP 0
+const code = [
+  0x01, 0xff, 0xff, // PUSH_I16 -1
+  0x01, 12, 0,      // PUSH_I16 12
+  0x01, 34, 0,      // PUSH_I16 34
+  0x01, 56, 0,      // PUSH_I16 56
+  0x30,             // LED_RGB
+  0x01, 50, 0,      // PUSH_I16 50
+  0x22,             // WAIT_MS
+  0x20, 0, 0,       // JMP 0
+];
+const meta = [0x01, 0x01, code.length & 0xff, (code.length >> 8) & 0xff];
+let s1 = 0, s2 = 0;
+for (const v of [...meta, ...code]) { s1 = (s1 + v) % 255; s2 = (s2 + s1) % 255; }
+const csum = (s2 << 8) | s1;
+const payload = [0x59, 0x5a, ...meta, csum & 0xff, (csum >> 8) & 0xff, ...code];
+const hex = payload.map(v => v.toString(16).padStart(2, '0')).join('');
+assert.equal(b.cmd('S 70 0 ' + hex, 400), 'OK\r\n');
+assert.equal(b.cmd('G 70'), `1,0,${code.length}\r\n`);
+assert.equal(b.cmd('S 71 1', 300), 'OK\r\n');
+b.run(40);
+assert.equal(b.cmd('G 70'), `1,1,${code.length}\r\n`);                             // serial remains responsive while VM runs
+assert.equal(b.ws2812().slice(0, 3).join(','), '34,12,56');                        // WS2812 GRB order for (12,34,56)
+assert.equal(b.cmd('S 71 0'), 'OK\r\n');
+assert.equal(b.cmd('G 70'), `1,0,${code.length}\r\n`);
+assert.equal(b.cmd('S 71 2'), 'OK\r\n');
+assert.equal(b.cmd('G 70'), '0,0,0\r\n');
+assert.equal(b.cmd('G 33 920'), '5\r\n');                                          // BOARD_TAG untouched
+
+console.log(failures ? `FAIL ${failures} difference(s)` : 'PASS firmware matches the original on shared commands; S 60 bitmap & S 70 standalone VM checks pass');
 process.exit(failures ? 1 : 0);

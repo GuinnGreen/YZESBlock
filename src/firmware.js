@@ -28,9 +28,10 @@ export function inspectFirmware(version, capabilities) {
   const rawVersion = String(version ?? '');
   const normalizedVersion = normalizeVersion(rawVersion);
   const board5016B = reason === 'confirmed';
-  // Capability 60 (OLED bitmap) only exists in the YZES firmware; it is what makes Chinese possible.
+  // Capability 60 (OLED bitmap) and 70 (standalone VM) only exist in the YZES firmware.
   const oledBitmap = valid && matches.some(m => m[1].split(',').some(id => Number(id) === 60));
-  return {version: normalizedVersion, rawVersion, rawCapabilities, boardType, reason, oledBitmap,
+  const standaloneVm = valid && matches.some(m => m[1].split(',').some(id => Number(id) === 70));
+  return {version: normalizedVersion, rawVersion, rawCapabilities, boardType, reason, oledBitmap, standaloneVm,
     message: messages[reason], board5016B, compatible: board5016B && accepted.has(normalizedVersion)};
 }
 export class Firmware {
