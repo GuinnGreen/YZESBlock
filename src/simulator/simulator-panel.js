@@ -115,6 +115,7 @@ export function createSimulatorPanel(simulator, {onClose = () => {}} = {}) {
             <span>搖桿 Y：<strong data-val="y">512</strong></span>
             <input type="range" min="0" max="1023" step="1" value="512" data-sensor="y">
           </label>
+          <label><input type="checkbox" data-sensor="joystickPressed"> 搖桿按下</label>
         </div>
       </div>
     </div>
@@ -197,8 +198,8 @@ export function createSimulatorPanel(simulator, {onClose = () => {}} = {}) {
     const target = event.target;
     const sensorName = target.dataset?.sensor;
     if (!sensorName) return;
-    if (sensorName === 'noEcho') {
-      simulator.setSensor('noEcho', target.checked);
+    if (target.type === 'checkbox') {
+      simulator.setSensor(sensorName, target.checked);
     } else {
       simulator.setSensor(sensorName, Number(target.value));
     }

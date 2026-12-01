@@ -66,6 +66,11 @@ test('SimulatorTransport executes full 5016B protocol including Chinese OLED S 6
   sim.setSensor('light', 520);
   sim.setSensor('x', 900);
   sim.setSensor('y', 120);
+  assert.equal(await board.read('joystickPressed'), false);
+  sim.setSensor('joystickPressed', true);
+  assert.equal(await board.read('joystickPressed'), true);
+  sim.setSensor('joystickPressed', false);
+  assert.equal(await board.read('joystickPressed'), false);
   sim.setSensor('hall', 640);
 
   assert.equal(await board.read('distance'), 18.4);

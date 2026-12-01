@@ -234,11 +234,16 @@ export class Board {
       light: "G 26",
       x: "G 14 14",
       y: "G 14 15",
+      joystickPressed: "G 12 7 0",
       hall: "G 14 20",
     };
     if (!commands[kind]) throw Error("未知感測器");
     return this.run(async () => {
       const n = sensor(await this.send(commands[kind]));
+      if (kind === "joystickPressed") {
+        if (n !== 0 && n !== 1) throw Error("無法取得有效讀值");
+        return n === 1;
+      }
       // The firmware answers 0 when no echo comes back (nothing in range). That is a normal
       // situation, not a fault: report "very far" so a forever loop keeps running and
       // "distance < 10" stays false.

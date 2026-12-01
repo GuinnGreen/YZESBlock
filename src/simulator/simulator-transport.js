@@ -38,6 +38,7 @@ export class SimulatorTransport {
       light: 300,
       x: 512,
       y: 512,
+      joystickPressed: false,
       hall: 512,
     };
     this.reset();
@@ -130,6 +131,10 @@ export class SimulatorTransport {
         return 'YZES-5016B:1.0.0';
       case 12: {
         const pin = Number(parts[0] || 0);
+        if (pin === 7) {
+          const pressed = this.sensors.joystickPressed;
+          return String(Number(Number(parts[1]) ? !pressed : pressed));
+        }
         return String(this.digitalPins.get(pin) ?? 0);
       }
       case 14: {

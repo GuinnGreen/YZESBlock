@@ -138,6 +138,7 @@ export function extensions(app) {
           reporter("light", "目前光照度"),
           reporter("x", "搖桿 X 值"),
           reporter("y", "搖桿 Y 值"),
+          reporter("joystickPressed", "搖桿按下了嗎？", {}, true),
           reporter("hall", "目前磁力感測值"),
         ],
         menus: {
@@ -181,6 +182,7 @@ export function extensions(app) {
     "light",
     "x",
     "y",
+    "joystickPressed",
     "hall",
   ])
     hardware[kind] = protect((a, util) => {
