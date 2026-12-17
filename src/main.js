@@ -14,7 +14,7 @@ import {
   readProjectModel,
   readProjectClassSelections,
 } from "./model-files.js";
-import { extensions, labelHardwareXML, labelAIXML } from "./extensions.js";
+import { extensions, labelHardwareXML, labelAIXML, labelQunoXML, filterBoardCategories } from "./extensions.js";
 import { buildUI } from "./ui.js";
 import { renderLine } from "./oled-text.js";
 import { createSerialTransport } from "./transport/serial-transport.js";
@@ -69,6 +69,23 @@ const app = {
 app.ai = new AIState(() => app.ui?.update());
 app.board.firmwareBlocked = true;
 app.board.renderText = renderLine;
+
+const BOARD_KEY = "yzesblock.boardType";
+const BOARD_LABEL = { "5016B": "5016B", quno: "Quno" };
+const storedBoard = () => {
+  try { return localStorage.getItem(BOARD_KEY) === "quno" ? "quno" : "5016B"; } catch { return "5016B"; }
+};
+app.board.boardType = storedBoard();
+app.boardLabel = () => BOARD_LABEL[app.board.boardType] || "5016B";
+// Switch the toolbox to the connected board's blocks and remember it for the next visit.
+app.setBoardType = (type) => {
+  const next = type === "quno" ? "quno" : "5016B";
+  try { localStorage.setItem(BOARD_KEY, next); } catch {}
+  if (app.board.boardType === next) return;
+  app.board.boardType = next;
+  app.vm?.extensionManager?.refreshBlocks?.();
+  app.ui?.update();
+};
 Object.defineProperty(app.board, "oledBitmap", {
   get: () => app.session.mode === "simulator" || app.oledBitmapCapable,
 });
@@ -78,10 +95,10 @@ let lastMessage = "",
   toastTimer;
 
 app.notify = (message) => {
-  if (message === "請先連接 5016B") {
+  if (/^請先連接 (5016B|Quno)$/.test(message)) {
     if (app.connectionNotice && Date.now() - app.connectionNotice < 10000) return;
     app.connectionNotice = Date.now();
-    message = "請先連接 5016B：點選右上角「電控板」狀態按鈕可連接 USB 電控板或開啟內建模擬器";
+    message = message + "：點選右上角「電控板」狀態按鈕可連接 USB 電控板或開啟內建模擬器";
   }
   if (message === lastMessage && Date.now() - lastAt < 3000) return;
   lastMessage = message;
@@ -135,9 +152,10 @@ app.connectUSB = async ({ allowPrompt = true } = {}) => {
       app.standaloneVmCapable = !!res.info?.standaloneVm;
       app.board.firmwareBlocked = false;
       app.board.mode = "physical";
+      app.setBoardType(res.info?.board);
       app.ui?.update();
       app.notify(
-        `已連接 5016B（${res.port}）` +
+        `已連接 ${app.boardLabel()}（${res.port}）` +
           (app.oledBitmapCapable ? "，支援繁體中文 OLED" : ""),
       );
     }
@@ -158,14 +176,15 @@ app.selectNewUSBPort = async () => {
   const info = inspectFirmware(ver, caps);
   if (!info.compatible) {
     app.board.firmwareBlocked = true;
-    throw Error(info.message + " 請從「教師工具」更新 5016B 韌體。");
+    throw Error(info.message + " 請從「教師工具」更新電控板韌體。");
   }
+  app.setBoardType(info.board);
   app.oledBitmapCapable = !!info.oledBitmap;
   app.standaloneVmCapable = !!info.standaloneVm;
   app.board.firmwareBlocked = false;
   app.board.mode = "physical";
   app.ui?.update();
-  app.notify(`已連接 5016B（${picked.id}）`);
+  app.notify(`已連接 ${app.boardLabel()}（${picked.id}）`);
 };
 
 app.connectSimulator = async () => {
@@ -175,6 +194,7 @@ app.connectSimulator = async () => {
   app.standaloneVmCapable = true;
   app.board.firmwareBlocked = false;
   app.board.mode = "simulator";
+  app.setBoardType("5016B");
   app.ui?.update();
   app.notify("已切換至內建 5016B 互動模擬器");
 };
@@ -206,8 +226,9 @@ app.flashUSBBoard = async ({ portId = null, initialize = false, onProgress = () 
     app.standaloneVmCapable = !!res.info?.standaloneVm;
     app.board.firmwareBlocked = false;
     app.board.mode = "physical";
+    app.setBoardType(res.info?.board);
     app.ui?.update();
-    app.notify("5016B 韌體燒錄與驗證完成！");
+    app.notify(`${app.boardLabel()} 韌體燒錄與驗證完成！`);
     return res;
   } finally {
     app.flashing = false;
@@ -467,12 +488,14 @@ function handleVmInit(vm) {
 
   const getBlocksXML = vm.runtime.getBlocksXML.bind(vm.runtime);
   vm.runtime.getBlocksXML = (target) =>
-    getBlocksXML(target).map((item) =>
+    filterBoardCategories(getBlocksXML(target), app.board.boardType).map((item) =>
       item.id === "classroom5016"
         ? { ...item, xml: labelHardwareXML(item.xml) }
-        : item.id === "classroomAI"
-          ? { ...item, xml: labelAIXML(item.xml) }
-          : item,
+        : item.id === "quno"
+          ? { ...item, xml: labelQunoXML(item.xml) }
+          : item.id === "classroomAI"
+            ? { ...item, xml: labelAIXML(item.xml) }
+            : item,
     );
 
   vm.runtime.on("PROJECT_STOP_ALL", () => {

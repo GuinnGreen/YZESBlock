@@ -83,7 +83,7 @@ export class Board {
         this.liveAt = 0;
         if (!(await this.connected())) {
           this.onDisconnect();
-          throw Error("請先連接 5016B");
+          throw Error(this.boardType === "quno" ? "請先連接 Quno" : "請先連接 5016B");
         }
         this.liveAt = Date.now();
       }

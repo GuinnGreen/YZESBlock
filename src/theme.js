@@ -13,6 +13,7 @@ export const palette = {
   more: ["#ddbcd3", "#cba7bf", "#ab809b"],
   pen: ["#b5d9c2", "#9fc9ae", "#76a68a"],
   classroom5016: ["#bcd3ba", "#a9c3a7", "#809f7d"],
+  quno: ["#bcd3ba", "#a9c3a7", "#809f7d"],
   classroomAI: ["#cec9e6", "#bcb5d6", "#958bb4"],
 };
 
