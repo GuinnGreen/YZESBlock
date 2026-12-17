@@ -52,6 +52,15 @@ export const OP = {
   READ_JOY_Y: 0x45,
   READ_JOY_BTN: 0x46,
   READ_HALL: 0x47,
+  PIN_WRITE: 0x50,
+  PIN_READ: 0x51,
+  ANALOG_READ: 0x52,
+  PWM_WRITE: 0x53,
+  TONE_PIN: 0x54,
+  SILENCE_PIN: 0x55,
+  BEEP_PIN: 0x56,
+  SERVO_PIN: 0x57,
+  READ_DIST_PINS: 0x58,
 };
 
 const SENSOR_OPS = {
