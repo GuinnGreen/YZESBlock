@@ -259,14 +259,14 @@ test("Quno buzzer plays on D3 and silences with noTone, never S 50", async () =>
 });
 test("Quno pin blocks reject pins outside the white lists and send nothing", async () => {
   const { b, cmds } = qunoBoard();
-  await assert.rejects(async () => b.pinWrite(2, 1));
-  await assert.rejects(async () => b.pinWrite(4, 1));
-  await assert.rejects(async () => b.pwmWrite(9, 10));
+  await assert.rejects(async () => b.qunoPinWrite(2, 1));
+  await assert.rejects(async () => b.qunoPinWrite(4, 1));
+  await assert.rejects(async () => b.qunoPwmWrite(9, 10));
   await assert.rejects(async () => b.qunoServo(4, 90));
-  await assert.rejects(async () => b.analogPinRead(2));
+  await assert.rejects(async () => b.qunoAnalogRead(2));
   assert.deepEqual(cmds, []);
-  await b.pinWrite(13, 1);
-  await b.pwmWrite(5, 300);
+  await b.qunoPinWrite(13, 1);
+  await b.qunoPwmWrite(5, 300);
   await b.qunoServo(6, 200);
   assert.deepEqual(cmds, ["S 11 13 1", "S 13 5 255", "S 21 6 180"]);
   assert.deepEqual(QUNO_PWM_PINS, [5, 6]);
@@ -276,8 +276,8 @@ test("Quno pin blocks reject pins outside the white lists and send nothing", asy
 });
 test("Quno pin reads use no pull-up and analog reads return the raw value", async () => {
   const { b, cmds } = qunoBoard((c) => (c.startsWith("G 14") ? "512" : "1"));
-  assert.equal(await b.pinRead(7), true);
-  assert.equal(await b.analogPinRead(16), 512);
+  assert.equal(await b.qunoPinRead(7), true);
+  assert.equal(await b.qunoAnalogRead(16), 512);
   assert.deepEqual(cmds, ["G 12 7 1", "G 14 16"]);
 });
 test("SAFETY: stopping a Quno never drives the button pins D2/D4", async () => {

@@ -310,10 +310,10 @@ export function extensions(app) {
     silence: () => board.qunoSilence(),
     distance: (a, util) => monitored("quno:distance", util, () => board.qunoDistance()),
     servo: (a) => board.qunoServo(a.PIN, a.ANGLE),
-    pinWrite: (a) => board.pinWrite(a.PIN, a.LEVEL),
-    pinRead: (a, util) => monitored("pin:" + a.PIN, util, () => board.pinRead(a.PIN)),
-    analogRead: (a, util) => monitored("analog:" + a.PIN, util, () => board.analogPinRead(a.PIN)),
-    pwmWrite: (a) => board.pwmWrite(a.PIN, a.VALUE),
+    pinWrite: (a) => board.qunoPinWrite(a.PIN, a.LEVEL),
+    pinRead: (a, util) => monitored("pin:" + a.PIN, util, () => board.qunoPinRead(a.PIN)),
+    analogRead: (a, util) => monitored("analog:" + a.PIN, util, () => board.qunoAnalogRead(a.PIN)),
+    pwmWrite: (a) => board.qunoPwmWrite(a.PIN, a.VALUE),
   };
   for (const [key, value] of Object.entries(quno))
     if (key !== "getInfo" && typeof value === "function")

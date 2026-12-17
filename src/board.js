@@ -301,11 +301,11 @@ export class Board {
     const n = numeric(angle, 0, 180);
     return this.run(() => this.send(`S 21 ${p} ${Math.round(n)}`));
   }
-  pinWrite(pin, level) {
+  qunoPinWrite(pin, level) {
     const p = qunoPin(pin, QUNO_OUTPUT_PINS);
     return this.run(() => this.send(`S 11 ${p} ${Number(level) ? 1 : 0}`));
   }
-  pinRead(pin) {
+  qunoPinRead(pin) {
     const p = qunoPin(pin, QUNO_INPUT_PINS);
     return this.run(async () => {
       const n = sensor(await this.send(`G 12 ${p} 1`));
@@ -313,7 +313,7 @@ export class Board {
       return n === 1;
     });
   }
-  analogPinRead(pin) {
+  qunoAnalogRead(pin) {
     const p = qunoPin(pin, QUNO_ANALOG_PINS);
     return this.run(async () => {
       const n = sensor(await this.send(`G 14 ${p}`));
@@ -321,7 +321,7 @@ export class Board {
       return n;
     });
   }
-  pwmWrite(pin, value) {
+  qunoPwmWrite(pin, value) {
     const p = qunoPin(pin, QUNO_PWM_PINS);
     const n = Math.round(numeric(value, 0, 255));
     return this.run(() => this.send(`S 13 ${p} ${n}`));
