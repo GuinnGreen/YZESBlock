@@ -363,3 +363,10 @@ test("standalone upload proceeds on a Quno with capabilities 70 and 72", async (
   assert.equal(res.bytes, quno.bytecode.length);
   assert.ok(sent.includes("S 71 1"));
 });
+
+test("board-neutral messages: disconnected session and old firmware do not name 5016B", async () => {
+  const session = new BoardSession({ simulatorTransport: new SimulatorTransport() });
+  await assert.rejects(session.sendCommand("G 10"), (e) => e.message === "請先連接電控板");
+  const quno = compileStandaloneTargets(qunoButtonRgbProject(), { board: "quno" });
+  await assert.rejects(session.uploadStandaloneProgram(quno), (e) => !/5016B/.test(e.message));
+});

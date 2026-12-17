@@ -96,7 +96,7 @@ let lastMessage = "",
   toastTimer;
 
 app.notify = (message) => {
-  if (/^請先連接 (5016B|Quno)$/.test(message)) {
+  if (/^請先連接 ?(5016B|Quno|電控板)$/.test(message)) {
     if (app.connectionNotice && Date.now() - app.connectionNotice < 10000) return;
     app.connectionNotice = Date.now();
     message = message + "：點選右上角「電控板」狀態按鈕可連接 USB 電控板或開啟內建模擬器";
@@ -321,7 +321,7 @@ app.uploadStandalone = async ({ upgradeFirmware = false, onProgress = () => {} }
 
 app.clearStandalone = async () => {
   if (app.flashing || app.detecting) throw Error("正在處理電控板，請稍候。");
-  if (session.mode === "disconnected") throw Error("請先連接 5016B 電控板。");
+  if (session.mode === "disconnected") throw Error("請先連接電控板。");
   app.vm?.stopAll();
   app.board.queue.cancel();
   await session.clearStandalone();

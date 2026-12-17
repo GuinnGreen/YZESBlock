@@ -14,7 +14,7 @@ function setup(boardType) {
   const exts = extensions(app);
   const quno = exts.find((e) => e.getInfo().id === "quno");
   const hardware = exts.find((e) => e.getInfo().id === "classroom5016");
-  return { sent, notices, quno, hardware };
+  return { sent, notices, quno, hardware, board };
 }
 
 test("Quno category exposes on-board parts, servo and safe pin menus", () => {
@@ -71,4 +71,13 @@ test("a ticked monitor of the other board's block stays quiet instead of repeati
   assert.equal(value, "");
   assert.deepEqual(notices, []);
   assert.deepEqual(sent, []);
+});
+
+test("with no board connected, the other board's block asks to connect that board", async () => {
+  const { hardware, board, notices, sent } = setup("quno");
+  board.firmwareBlocked = true;
+  await hardware.servo({ ANGLE: 90 }, {});
+  assert.deepEqual(sent, []);
+  assert.match(notices.join(), /這是 5016B 的積木，請接上 5016B 再執行/);
+  assert.doesNotMatch(notices.join(), /目前連的是/);
 });
