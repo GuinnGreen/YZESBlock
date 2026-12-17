@@ -290,6 +290,39 @@ try {
   await context.setOffline(false);
   console.log('PASS 5: PWA Service Worker true offline reload verified');
 
+  // 6. Quno: stored board type swaps the toolbox; first-time setup passes the chosen board type
+  const qunoContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const qunoPage = await qunoContext.newPage();
+  qunoPage.on('pageerror', err => pageErrors.push(err.message));
+  await qunoPage.addInitScript(() => localStorage.setItem('yzesblock.boardType', 'quno'));
+  await qunoPage.goto(URL_BASE, { waitUntil: 'load' });
+  await qunoPage.waitForFunction(() => window.YZESBlock?.vm?.runtime?.targets?.length >= 3 && window.YZESBlock?.ui, null, { timeout: 30000 });
+  const qunoToolbox = await qunoPage.evaluate(() => window.YZESBlock.vm.runtime.getBlocksXML().map(c => c.id));
+  assert(qunoToolbox.includes('quno') && !qunoToolbox.includes('classroom5016'), qunoToolbox.join(','));
+  const dialogBoard = async () => {
+    await qunoPage.evaluate(() => window.YZESBlock.ui.teacher());
+    await qunoPage.getByRole('button', { name: '修復／更新電控板韌體（5016B／Quno）', exact: true }).click();
+    return qunoPage.evaluate(() => document.querySelector('input[name="yzes-board-type"]:checked')?.value);
+  };
+  assert.equal(await dialogBoard(), 'quno');                                    // remembered board
+  await qunoPage.evaluate(() => {
+    const app = window.YZESBlock;
+    app.setBoardType('5016B');
+    app.session.knownPorts.set('USB-2341:0043', { id: 'USB-2341:0043', info: { usbVendorId: 0x2341 } });
+    app.session.activePort = 'USB-2341:0043';
+    app.flashUSBBoard = async opts => { window.__flashOpts = opts; return {}; };
+  });
+  assert.equal(await dialogBoard(), 'quno');                                    // Arduino USB chip preselects Quno
+  const dlg = qunoPage.locator('#nknu-dialog');
+  await dlg.getByLabel('同時寫入板型代碼（新板子或第一次給 YZESBlock 使用請勾選）').check();
+  await dlg.getByLabel('5016B（億載）').check();
+  await dlg.getByRole('button', { name: '選擇連接埠並開始更新韌體', exact: true }).click();
+  const flashOpts = await qunoPage.waitForFunction(() => window.__flashOpts).then(h => h.jsonValue());
+  assert.equal(flashOpts.initialize, true);
+  assert.equal(flashOpts.boardType, '5016B');
+  await qunoContext.close();
+  console.log('PASS 6: Quno toolbox swap and first-time setup board choice verified');
+
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
 } finally {
   await browser.close();

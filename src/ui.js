@@ -554,7 +554,7 @@ export function buildUI(app) {
     panel("教師工具");
     const intro = document.createElement("p");
     intro.textContent =
-      "管理 5016B 電控板韌體、內建互動模擬器與系統診斷資訊。";
+      "管理電控板（5016B／Quno）韌體、內建互動模擬器與系統診斷資訊。";
     dialog.append(intro);
 
     const list = document.createElement("div");
