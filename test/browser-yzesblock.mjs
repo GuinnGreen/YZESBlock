@@ -52,7 +52,7 @@ try {
   });
   assert.match(bootState.title, /YZESBlock/);
   assert.match(bootState.brand, /YZESBlock/);
-  assert.equal(bootState.status, '電控板：尚未連線');
+  assert.equal(bootState.status, '5016B：尚未連線');
   assert(bootState.targets.includes('藍衣吉祥物') && bootState.targets.includes('粉紅衣吉祥物'));
   assert.equal(bootState.hasHw, true);
   assert.equal(bootState.hasAi, true);
@@ -183,7 +183,7 @@ try {
     };
   });
   assert(flashCheck.pagesWritten > 50);
-  assert.equal(flashCheck.badge, '電控板：USB 已連線（中文 OLED）');
+  assert.equal(flashCheck.badge, '5016B：USB 已連線（中文 OLED）');
   assert.equal(flashCheck.oledBitmap, true);
   console.log('PASS 3: Browser-native Web Serial STK500v1 flashing & EEPROM initialization verified');
 
@@ -299,6 +299,32 @@ try {
   await qunoPage.waitForFunction(() => window.YZESBlock?.vm?.runtime?.targets?.length >= 3 && window.YZESBlock?.ui, null, { timeout: 30000 });
   const qunoToolbox = await qunoPage.evaluate(() => window.YZESBlock.vm.runtime.getBlocksXML().map(c => c.id));
   assert(qunoToolbox.includes('quno') && !qunoToolbox.includes('classroom5016'), qunoToolbox.join(','));
+  assert.equal(await qunoPage.locator('#yzes-board-status').innerText(), 'Quno：尚未連線');
+  const simMemory = await qunoPage.evaluate(async () => {
+    const app = window.YZESBlock;
+    await app.connectSimulator();
+    const during = app.vm.runtime.getBlocksXML().some(c => c.id === 'classroom5016');
+    return { during, stored: localStorage.getItem('yzesblock.boardType') };
+  });
+  assert.deepEqual(simMemory, { during: true, stored: 'quno' });               // simulator shows 5016B but is not remembered
+  const loadNotice = await qunoPage.evaluate(async () => {
+    const app = window.YZESBlock;
+    await app.disconnectBoard();
+    app.setBoardType('quno');
+    const notices = [];
+    const original = app.notify;
+    app.notify = (m) => { notices.push(m); return original(m); };
+    const project = JSON.parse(JSON.stringify(app.vm.toJSON ? JSON.parse(app.vm.toJSON()) : {}));
+    const sprite = project.targets.find(t => !t.isStage);
+    sprite.blocks = {
+      hat: { opcode: 'event_whenflagclicked', next: 'srv', parent: null, inputs: {}, fields: {}, shadow: false, topLevel: true, x: 0, y: 0 },
+      srv: { opcode: 'classroom5016_servo', next: null, parent: 'hat', inputs: { ANGLE: [1, [4, '90']] }, fields: {}, shadow: false, topLevel: false },
+    };
+    await app.vm.loadProject(project);
+    app.notify = original;
+    return notices.join(' | ');
+  });
+  assert.match(loadNotice, /這個作品用的是 5016B 的積木，目前是 Quno 積木/);
   const dialogBoard = async () => {
     await qunoPage.evaluate(() => window.YZESBlock.ui.teacher());
     await qunoPage.getByRole('button', { name: '修復／更新電控板韌體（5016B／Quno）', exact: true }).click();

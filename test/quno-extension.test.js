@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, QUNO_OUTPUT_PINS } from "../src/board.js";
-import { extensions, filterBoardCategories } from "../src/extensions.js";
+import { extensions, filterBoardCategories, projectBoardNotice } from "../src/extensions.js";
 
 function setup(boardType) {
   const sent = [], notices = [];
@@ -80,4 +80,13 @@ test("with no board connected, the other board's block asks to connect that boar
   assert.deepEqual(sent, []);
   assert.match(notices.join(), /這是 5016B 的積木，請接上 5016B 再執行/);
   assert.doesNotMatch(notices.join(), /目前連的是/);
+});
+
+test("opening a project made for the other board explains it once", () => {
+  const five = [{ blocks: { _blocks: { a: { opcode: "event_whenflagclicked" }, b: { opcode: "classroom5016_servo" } } } }];
+  const quno = [{ blocks: { _blocks: { a: { opcode: "quno_rgb" }, m: { opcode: "quno_menu_buttons" } } } }];
+  assert.equal(projectBoardNotice(five, "quno"), "這個作品用的是 5016B 的積木，目前是 Quno 積木；請接上 5016B 再執行");
+  assert.equal(projectBoardNotice(quno, "5016B"), "這個作品用的是 Quno 的積木，目前是 5016B 積木；請接上 Quno 再執行");
+  assert.equal(projectBoardNotice(five, "5016B"), "");
+  assert.equal(projectBoardNotice([{ blocks: { _blocks: { a: { opcode: "motion_movesteps" } } } }], "quno"), "");
 });

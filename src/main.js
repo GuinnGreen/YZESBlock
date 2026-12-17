@@ -14,7 +14,7 @@ import {
   readProjectModel,
   readProjectClassSelections,
 } from "./model-files.js";
-import { extensions, labelHardwareXML, labelAIXML, labelQunoXML, filterBoardCategories } from "./extensions.js";
+import { extensions, labelHardwareXML, labelAIXML, labelQunoXML, filterBoardCategories, projectBoardNotice } from "./extensions.js";
 import { buildUI } from "./ui.js";
 import { defaultBoardForPort } from "./firmware.js";
 import { renderLine } from "./oled-text.js";
@@ -79,9 +79,10 @@ const storedBoard = () => {
 app.board.boardType = storedBoard();
 app.boardLabel = () => BOARD_LABEL[app.board.boardType] || "5016B";
 // Switch the toolbox to the connected board's blocks and remember it for the next visit.
-app.setBoardType = (type) => {
+// The simulator is always 5016B and is not remembered: a Quno classroom keeps its Quno blocks.
+app.setBoardType = (type, { remember = true } = {}) => {
   const next = type === "quno" ? "quno" : "5016B";
-  try { localStorage.setItem(BOARD_KEY, next); } catch {}
+  if (remember) try { localStorage.setItem(BOARD_KEY, next); } catch {}
   if (app.board.boardType === next) return;
   app.board.boardType = next;
   app.vm?.extensionManager?.refreshBlocks?.();
@@ -195,7 +196,7 @@ app.connectSimulator = async () => {
   app.standaloneVmCapable = true;
   app.board.firmwareBlocked = false;
   app.board.mode = "simulator";
-  app.setBoardType("5016B");
+  app.setBoardType("5016B", { remember: false });
   app.ui?.update();
   app.notify("已切換至內建 5016B 互動模擬器");
 };
@@ -584,6 +585,8 @@ function handleVmInit(vm) {
           .join("；");
         app.notify(msg);
       }
+      const boardNotice = projectBoardNotice(vm.runtime.targets, app.board.boardType);
+      if (boardNotice) app.notify(boardNotice);
 
       app.refresh();
     } catch (e) {

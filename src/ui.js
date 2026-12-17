@@ -703,13 +703,13 @@ export function buildUI(app) {
     if (!statusBadge) return;
     if (app.session.mode === "physical") {
       statusBadge.dataset.state = "connected";
-      statusBadge.textContent = `電控板：USB 已連線${app.board.oledBitmap ? "（中文 OLED）" : ""}`;
+      statusBadge.textContent = `${app.boardLabel()}：USB 已連線${app.board.boardType !== "quno" && app.board.oledBitmap ? "（中文 OLED）" : ""}`;
     } else if (app.session.mode === "simulator") {
       statusBadge.dataset.state = "simulator";
       statusBadge.textContent = "電控板：內建模擬器";
     } else {
       statusBadge.dataset.state = "disconnected";
-      statusBadge.textContent = "電控板：尚未連線";
+      statusBadge.textContent = `${app.boardLabel()}：尚未連線`;
     }
   }
 

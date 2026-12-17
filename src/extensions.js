@@ -62,6 +62,22 @@ export function filterBoardCategories(items, boardType) {
 }
 export const labelQunoXML = (xml) => labelGroupsXML(xml, "quno", qunoGroups);
 const BOARD_NAMES = { "5016B": "5016B", quno: "Quno" };
+// When a loaded project only uses the other board's blocks, say so right away instead of
+// waiting for the green flag. Returns "" when the project fits the current board.
+export function projectBoardNotice(targets, boardType) {
+  const used = new Set();
+  for (const target of targets || [])
+    for (const block of Object.values(target?.blocks?._blocks || {})) {
+      const op = block?.opcode || "";
+      if (op.includes("_menu_")) continue;
+      if (op.startsWith("classroom5016_")) used.add("5016B");
+      else if (op.startsWith("quno_")) used.add("quno");
+    }
+  const current = boardType === "quno" ? "quno" : "5016B";
+  if (used.size !== 1 || used.has(current)) return "";
+  const other = [...used][0];
+  return `這個作品用的是 ${BOARD_NAMES[other]} 的積木，目前是 ${BOARD_NAMES[current]} 積木；請接上 ${BOARD_NAMES[other]} 再執行`;
+}
 const pinText = (pin) => (pin >= 14 ? `A${pin - 14}` : String(pin));
 const pinMenu = (pins) => ({
   acceptReporters: false,
