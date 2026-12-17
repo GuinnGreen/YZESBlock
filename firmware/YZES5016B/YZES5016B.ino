@@ -16,7 +16,7 @@
 // Kept at 3.1.0: the Windows bridge refuses a board whose version it does not expect.
 // The editor recognises this firmware by capability 60 (OLED bitmap) and 70 (standalone VM) in "G 1".
 static const char VERSION[] PROGMEM = "Arduino:3.1.0";
-static const char CAPS[] PROGMEM = "10,11,13,14,16,21,25,26,31,32,44,45,48,54,60,70,72";
+static const char CAPS[] PROGMEM = "10,11,13,14,16,21,25,26,31,32,44,45,48,54,60,70";
 static const int BOARD_TAG = 920;       // EEPROM cell holding the board type (5 = 5016B)
 static const uint16_t VM_EE_BASE = 0;   // EEPROM 0..899 reserved for standalone bytecode
 static const uint16_t VM_EE_MAX = 900;  // Strict ceiling below BOARD_TAG (920)
@@ -156,8 +156,6 @@ static uint16_t vmLen = 0;
 static bool vmRunning = false;
 static bool vmWaiting = false;
 static bool vmBeepActive = false;
-static uint8_t vmBeepPin = 8;
-static bool vmQuno = false;           // EEPROM 920 == 6, read once when the program starts        // pin silenced when a BEEP / BEEP_PIN wait ends
 static unsigned long vmWaitUntil = 0;
 
 static inline void vmPush(float v) {
@@ -207,16 +205,7 @@ static bool vmValidate(uint16_t *outLen, uint8_t *outFlags) {
 static void vmStop(bool quietHardware) {
   vmRunning = false;
   vmWaiting = false;
-  if (EEPROM.read(BOARD_TAG) == 6) {
-    // Quno: D2/D4 are the on-board buttons and must never be driven; buzzer D3, RGB D10/D9/D11.
-    if (vmBeepActive) { noTone(vmBeepPin); vmBeepActive = false; }
-    if (quietHardware) {
-      noTone(3);
-      analogWrite(9, 0); analogWrite(10, 0); analogWrite(11, 0);
-    }
-    return;
-  }
-  if (vmBeepActive) { silencePin(vmBeepPin); vmBeepActive = false; }
+  if (vmBeepActive) { silencePin(8); vmBeepActive = false; }
   if (quietHardware) {
     setMotorPins(2, 3, 0);
     silencePin(8);
@@ -229,7 +218,6 @@ static bool vmStart() {
   vmSp = 0;
   vmPc = 0;
   vmLen = len;
-  vmQuno = EEPROM.read(BOARD_TAG) == 6;
   for (uint8_t i = 0; i < 16; i++) vmVars[i] = 0.0f;
   vmRunning = true;
   return true;
@@ -239,22 +227,12 @@ static void vmStep() {
   if (vmWaiting) {
     if ((long)(millis() - vmWaitUntil) >= 0) {
       vmWaiting = false;
-      if (vmBeepActive) {
-        if (EEPROM.read(BOARD_TAG) == 6) noTone(vmBeepPin); else silencePin(vmBeepPin);
-        vmBeepActive = false;
-      }
+      if (vmBeepActive) { silencePin(8); vmBeepActive = false; }
     }
     return;
   }
   if (vmPc >= vmLen) { vmStop(false); return; }
   uint8_t op = vmReadU8();
-  // Safety net on a Quno: the 5016B hardware ops use fixed pins (WS2812 on D4, motor on D2/D3),
-  // and D2/D4 are Quno buttons that must never be driven.
-  if (vmQuno && op >= 0x30 && op <= 0x47) { vmStop(true); return; }
-  if (vmQuno && (op == 0x50 || op == 0x53 || op == 0x54 || op == 0x56 || op == 0x57)) {
-    uint8_t p = EEPROM.read(VM_EE_BASE + VM_HDR_SIZE + vmPc);
-    if (p == 2 || p == 4) { vmStop(true); return; }
-  }
   switch (op) {
     case 0x01: vmPush((float)(int16_t)vmReadU16()); break;
     case 0x02: vmPush(vmReadF32()); break;
@@ -358,7 +336,6 @@ static void vmStep() {
         vmWaitUntil = millis() + (unsigned long)ms;
         vmWaiting = true;
         vmBeepActive = true;
-        vmBeepPin = 8;
       } else {
         silencePin(8);
       }
@@ -380,43 +357,6 @@ static void vmStep() {
     case 0x45: vmPush((float)analogRead(15)); break;
     case 0x46: pinMode(7, INPUT_PULLUP); delayMicroseconds(20); vmPush(!digitalRead(7) ? 1.0f : 0.0f); break;
     case 0x47: vmPush((float)analogRead(20)); break;
-    // Pin-addressed ops (capability 72): the pin is an immediate byte, values come from the stack.
-    case 0x50: { uint8_t p = vmReadU8(); bool v = vmPop() != 0.0f; pinMode(p, OUTPUT); digitalWrite(p, v ? HIGH : LOW); break; }
-    case 0x51: {
-      uint8_t p = vmReadU8();
-      uint8_t pullup = vmReadU8();
-      if (pullup) { pinMode(p, INPUT_PULLUP); delayMicroseconds(20); vmPush(!digitalRead(p) ? 1.0f : 0.0f); }
-      else { pinMode(p, INPUT); vmPush(digitalRead(p) ? 1.0f : 0.0f); }
-      break;
-    }
-    case 0x52: { uint8_t p = vmReadU8(); vmPush((float)analogRead(p)); break; }
-    case 0x53: { uint8_t p = vmReadU8(); long v = (long)vmPop(); analogWrite(p, (int)constrain(v, 0, 255)); break; }
-    case 0x54: { uint8_t p = vmReadU8(); long freq = (long)vmPop(); if (freq > 0) tone(p, (unsigned int)freq); else noTone(p); break; }
-    case 0x55: { uint8_t p = vmReadU8(); noTone(p); break; }
-    case 0x56: {
-      uint8_t p = vmReadU8();
-      long ms = (long)vmPop();
-      long freq = (long)vmPop();
-      if (freq > 0) tone(p, (unsigned int)freq); else noTone(p);
-      if (ms > 0) {
-        vmWaitUntil = millis() + (unsigned long)ms;
-        vmWaiting = true;
-        vmBeepActive = true;
-        vmBeepPin = p;
-      } else {
-        noTone(p);
-      }
-      break;
-    }
-    case 0x57: { uint8_t p = vmReadU8(); setServoPin(p, (long)vmPop()); break; }
-    case 0x58: {
-      uint8_t trig = vmReadU8();
-      uint8_t echo = vmReadU8();
-      unsigned long us = echoMicros(trig, echo);
-      float cm = us / 57.0f;
-      vmPush(us == 0 || cm >= 200.0f ? 999.0f : cm);  // same "no echo" value as the editor (NO_ECHO_CM)
-      break;
-    }
     default: vmStop(false); break;
   }
 }

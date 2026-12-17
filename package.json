@@ -13,7 +13,7 @@
     "desktop:build": "npx @tauri-apps/cli build",
     "test:browser": "node test/browser-yzesblock.mjs && node test/browser-subpath.mjs",
     "build:firmware": "bash scripts/build-firmware.sh",
-    "test:firmware": "node test/firmware/compare.mjs && node test/firmware/vm-pins.mjs"
+    "test:firmware": "node test/firmware/compare.mjs"
   },
   "dependencies": {
     "@tensorflow-models/posenet": "^2.2.2",
