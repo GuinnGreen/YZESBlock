@@ -207,7 +207,7 @@ app.disconnectBoard = async () => {
   app.notify("已中斷電控板連線");
 };
 
-app.flashUSBBoard = async ({ portId = null, initialize = false, onProgress = () => {} } = {}) => {
+app.flashUSBBoard = async ({ portId = null, initialize = false, boardType = app.board.boardType, onProgress = () => {} } = {}) => {
   if (app.flashing) throw Error("韌體燒錄正在執行中，請勿重複操作。");
   app.flashing = true;
   try {
@@ -220,6 +220,7 @@ app.flashUSBBoard = async ({ portId = null, initialize = false, onProgress = () 
     const res = await session.flashFirmware({
       portId: targetPort,
       initialize,
+      boardType,
       onProgress,
     });
     app.oledBitmapCapable = !!res.info?.oledBitmap;
@@ -266,6 +267,7 @@ app.uploadStandalone = async ({ upgradeFirmware = false, onProgress = () => {} }
         const fw = await session.flashFirmware({
           portId: res.port,
           initialize: true,
+          boardType: app.board.boardType,
           onProgress: (p) =>
             onProgress({
               stage: "firmware",

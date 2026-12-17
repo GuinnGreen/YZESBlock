@@ -3,6 +3,7 @@ import { createPreview } from "./ai-preview.js";
 import { createSimulatorPanel } from "./simulator/simulator-panel.js";
 import { Cancelled } from "./core.js";
 import { tf } from "./models.js";
+import { defaultBoardForPort } from "./firmware.js";
 
 export function buildUI(app) {
   const preview = createPreview(app);
@@ -57,7 +58,7 @@ export function buildUI(app) {
     const statusText = document.createElement("pre");
     const modeLabel =
       app.session.mode === "physical"
-        ? `USB 實體連線（${app.session.activePort || "已連接"}${app.board.oledBitmap ? " · 支援中文 OLED" : " · 原版英數韌體"}）`
+        ? `USB 實體連線（${app.boardLabel()} · ${app.session.activePort || "已連接"}${app.board.boardType === "quno" ? "" : app.board.oledBitmap ? " · 支援中文 OLED" : " · 原版英數韌體"}）`
         : app.session.mode === "simulator"
           ? "內建 5016B 互動模擬器"
           : "尚未連線";
@@ -69,10 +70,10 @@ export function buildUI(app) {
 
     const usbBtn = document.createElement("button");
     usbBtn.className = "nknu-primary";
-    usbBtn.textContent = "USB 自動尋找並連接 5016B";
+    usbBtn.textContent = "USB 自動尋找並連接電控板";
     usbBtn.onclick = action(async () => {
       usbBtn.disabled = true;
-      statusText.textContent = "正在尋找並檢查 5016B 電控板…";
+      statusText.textContent = "正在尋找並檢查電控板（5016B／Quno）…";
       try {
         const res = await app.connectUSB({ allowPrompt: true });
         if (res.connected) {
@@ -129,7 +130,7 @@ export function buildUI(app) {
     } else {
       const hint = document.createElement("p");
       hint.textContent =
-        "插上 5016B USB 線後按「USB 自動尋找並連接 5016B」，在瀏覽器彈出視窗選取 USB-Serial CH340 即可直接連線，不需安裝任何背景助手。";
+        "插上電控板 USB 線後按「USB 自動尋找並連接電控板」，在瀏覽器彈出視窗選取連接埠（5016B 為 USB-Serial CH340，Quno 為 Arduino Uno）即可直接連線，不需安裝任何背景助手。";
       dialog.append(hint);
     }
 
@@ -315,11 +316,11 @@ export function buildUI(app) {
 
   // 3. Pure Web Serial STK500v1 Firmware Update Dialog
   function openFirmwareDialog({ portId = null, reason = "", initialize = false } = {}) {
-    panel("修復／更新 5016B 韌體（瀏覽器直接燒錄）");
+    panel("修復／更新電控板韌體（瀏覽器直接燒錄）");
     const desc = document.createElement("p");
     desc.textContent =
       (reason ? `${reason}。` : "") +
-      "此工具會直接在瀏覽器透過 Web Serial（STK500v1 協定）確認 ATmega328P 晶片、寫入並讀回驗證內建的 YZES 5016B 韌體，完成後 OLED 即可顯示繁體中文。";
+      "此工具會直接在瀏覽器透過 Web Serial（STK500v1 協定）確認 ATmega328P 晶片、寫入並讀回驗證內建的 YZES 韌體（5016B 與 Quno 共用），完成後 5016B 的 OLED 即可顯示繁體中文。";
     dialog.append(desc);
 
     const progressBox = document.createElement("div");
@@ -340,8 +341,42 @@ export function buildUI(app) {
     const initCheck = document.createElement("input");
     initCheck.type = "checkbox";
     initCheck.checked = initialize;
-    initCheckLabel.append(initCheck, document.createTextNode("同時寫入 5016B 板型代碼（空白新 Nano 初次設定請勾選）"));
+    initCheckLabel.append(initCheck, document.createTextNode("同時寫入板型代碼（新板子或第一次給 YZESBlock 使用請勾選）"));
     dialog.append(initCheckLabel);
+
+    // First-time setup: the teacher picks the board; a port with the Arduino USB chip preselects Quno.
+    const knownPort = portId ? app.session.knownPorts?.get(portId) || { id: portId } : null;
+    let boardType = knownPort ? defaultBoardForPort(knownPort) : app.board.boardType || "5016B";
+    const boardBox = document.createElement("fieldset");
+    boardBox.style.cssText = "margin:0 0 12px;border:1px solid #c9d4c2;border-radius:8px;padding:8px 12px;";
+    const legend = document.createElement("legend");
+    legend.textContent = "這塊板子是";
+    boardBox.append(legend);
+    for (const [value, text] of [["5016B", "5016B（億載）"], ["quno", "Quno（廣達游於智）"]]) {
+      const label = document.createElement("label");
+      label.style.cssText = "display:flex;align-items:center;gap:8px;margin:4px 0;cursor:pointer;";
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "yzes-board-type";
+      radio.value = value;
+      radio.checked = value === boardType;
+      radio.onchange = () => {
+        if (radio.checked) boardType = value;
+      };
+      label.append(radio, document.createTextNode(text));
+      boardBox.append(label);
+    }
+    const qunoNote = document.createElement("p");
+    qunoNote.style.cssText = "margin:4px 0 0;font-size:13px;";
+    qunoNote.textContent = "會蓋掉板子現有程式；之後要回 Qblock，在 Qblock 按『燒錄即時模式韌體』即可。";
+    boardBox.append(qunoNote);
+    const syncBoardBox = () => {
+      boardBox.disabled = !initCheck.checked;
+      boardBox.style.opacity = initCheck.checked ? "1" : "0.5";
+    };
+    initCheck.onchange = syncBoardBox;
+    syncBoardBox();
+    dialog.append(boardBox);
 
     const actions = document.createElement("div");
     actions.className = "yzes-firmware-actions";
@@ -356,11 +391,13 @@ export function buildUI(app) {
       startBtn.disabled = true;
       closeBtn.disabled = true;
       initCheck.disabled = true;
+      boardBox.disabled = true;
       progressBox.hidden = false;
       try {
         await app.flashUSBBoard({
           portId,
           initialize: initCheck.checked,
+          boardType,
           onProgress: ({ percent = 0, message = "" }) => {
             barInner.style.width = `${Math.max(5, Math.min(100, percent))}%`;
             caption.textContent = message;
@@ -374,6 +411,7 @@ export function buildUI(app) {
         startBtn.disabled = false;
         closeBtn.disabled = false;
         initCheck.disabled = false;
+        syncBoardBox();
       }
     });
   }
@@ -390,7 +428,7 @@ export function buildUI(app) {
     const summary = document.createElement("pre");
     const connText =
       app.session.mode === "physical"
-        ? `USB 已連線（${app.session.activePort || "5016B"}${app.standaloneVmCapable ? " · 支援獨立執行" : " · 需先升級韌體"}）`
+        ? `USB 已連線（${app.boardLabel()} · ${app.session.activePort || "已連接"}${app.standaloneVmCapable ? " · 支援獨立執行" : " · 需先升級韌體"}）`
         : "尚未連接實體 USB 電控板（按下按鈕時會自動連接）";
     const lines = [`連線狀態：${connText}`];
     if (compiled.ok) {
@@ -524,7 +562,7 @@ export function buildUI(app) {
 
     const btnFlash = document.createElement("button");
     btnFlash.className = "nknu-primary";
-    btnFlash.textContent = "修復／更新 5016B 韌體（支援繁體中文 OLED）";
+    btnFlash.textContent = "修復／更新電控板韌體（5016B／Quno）";
     btnFlash.onclick = () => openFirmwareDialog({ portId: app.session.activePort });
 
     const btnSim = document.createElement("button");
@@ -559,6 +597,7 @@ export function buildUI(app) {
       `核心架構：Pure Open-Source Scratch 3 + Web Serial (零背景橋接程式)`,
       `Web Serial 支援：${app.session.serial.supported ? "是" : "否"}`,
       `連線模式：${app.session.mode} (${app.session.activePort || "無"})`,
+      `板型：${app.boardLabel()}`,
       `中文點陣 OLED 支援：${app.board.oledBitmap ? "是" : "否"}`,
       `獨立執行燒錄支援：${app.standaloneVmCapable ? "是" : "否"}`,
       `TensorFlow.js：v${tf.version.tfjs} (Backend: ${tf.getBackend()}, Tensors: ${tf.memory().numTensors})`,

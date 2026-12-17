@@ -11,6 +11,13 @@ export function normalizeVersion(raw) {
 // EEPROM 920 board tag written during first-time setup.
 export const BOARD_TAGS = {5: '5016B', 6: 'quno'};
 export const BOARD_TAG_OF = {'5016B': 5, quno: 6};
+// Quno uses an official-Arduino USB chip (VID 0x2341); 5016B uses a CH340. Only a preselection:
+// the teacher confirms the board type during first-time setup.
+export function defaultBoardForPort(port) {
+  const vid = port?.info?.usbVendorId;
+  if (vid === 0x2341 || (vid === undefined && /^USB-2341:/i.test(port?.id || ''))) return 'quno';
+  return '5016B';
+}
 export function inspectFirmware(version, capabilities) {
   const rawCapabilities = String(capabilities ?? "");
   const lines = rawCapabilities.split(/\r?\n|\r/).map(s => s.trim()).filter(s => s && !/^G\s+1$/.test(s));

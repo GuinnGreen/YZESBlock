@@ -145,3 +145,11 @@ test('identity recognises Quno board tag 6 as a known, compatible board', () => 
     assert.equal(info.compatible, false);
   }
 });
+
+test('first-time setup preselects Quno for an Arduino-VID port and 5016B otherwise', async () => {
+  const {defaultBoardForPort} = await import('../src/firmware.js');
+  assert.equal(defaultBoardForPort({id: 'USB-2341:0043', info: {usbVendorId: 0x2341}}), 'quno');
+  assert.equal(defaultBoardForPort({id: 'USB-2341:0043'}), 'quno');
+  assert.equal(defaultBoardForPort({id: 'USB-1A86:7523', info: {usbVendorId: 0x1a86}}), '5016B');
+  assert.equal(defaultBoardForPort(null), '5016B');
+});
