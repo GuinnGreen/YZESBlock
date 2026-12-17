@@ -1,4 +1,4 @@
-import { inspectFirmware, normalizeVersion, STANDARD_VERSION } from '../firmware.js';
+import { inspectFirmware, normalizeVersion, STANDARD_VERSION, BOARD_TAG_OF } from '../firmware.js';
 import { flashHexImage } from './stk500.js';
 
 // BoardSession routes commands directly in-process to either a physical SerialTransport
@@ -155,7 +155,7 @@ export class BoardSession {
           info = inspectFirmware(ver, caps);
           if (!['empty', 'malformed'].includes(info.reason)) break;
         }
-        if (info?.board5016B) {
+        if (info?.board) {
           matches.push({port, info});
           if (ports.length > 1) await this.disconnect();
         } else {
@@ -183,13 +183,23 @@ export class BoardSession {
     return {connected: false, port: ports[0]?.id || null, diagnostics};
   }
 
-  async flashFirmware({portId, initialize = false, onProgress = () => {}} = {}) {
+  async flashFirmware({portId, initialize = false, boardType = '5016B', onProgress = () => {}} = {}) {
     const targetId = portId || this.activePort;
     const handle = typeof targetId === 'string' ? this.knownPorts.get(targetId) : targetId;
     if (!handle) throw Error('請先選擇要更新韌體的 USB 連接埠。');
     if (!this.firmwareHex) throw Error('尚未載入內建 YZES 5016B 韌體影像。');
 
     const id = this.registerPort(handle);
+    const tag = BOARD_TAG_OF[boardType];
+    if (initialize && !tag) throw Error('未知的板型，無法完成首次設定。');
+    // A firmware update must keep the board tag: read it before flashing and compare afterwards.
+    let boardBefore = null;
+    if (!initialize) {
+      try {
+        if (this.mode !== 'physical' || this.activePort !== id) await this.connectPhysical(handle);
+        boardBefore = inspectFirmware(await this.sendCommand('G 10'), await this.sendCommand('G 1')).board;
+      } catch { boardBefore = null; }
+    }
     await this.disconnect();
 
     const flashResult = await flashHexImage(this.serial, handle, this.firmwareHex, {
@@ -202,19 +212,26 @@ export class BoardSession {
     await this.connectPhysical(handle);
 
     if (initialize) {
-      onProgress({stage: 'eeprom', percent: 98, message: '正在寫入並驗證 5016B 板型設定（EEPROM）…'});
-      const ack = (await this.sendCommand('S 32 920 5')).trim();
+      const name = boardType === 'quno' ? 'Quno' : '5016B';
+      onProgress({stage: 'eeprom', percent: 98, message: `正在寫入並驗證 ${name} 板型設定（EEPROM）…`});
+      const ack = (await this.sendCommand(`S 32 920 ${tag}`)).trim();
       if (ack !== 'OK') throw Error('板型設定寫入失敗');
       await this.sleep(80);
-      const tag = (await this.sendCommand('G 33 920')).trim();
-      if (tag !== '5') throw Error(`板型設定讀回不符（收到 ${tag}）`);
+      const readback = (await this.sendCommand('G 33 920')).trim();
+      if (readback !== String(tag)) throw Error(`板型設定讀回不符（收到 ${readback}）`);
     }
 
     const ver = await this.sendCommand('G 10');
     const caps = await this.sendCommand('G 1');
     const info = inspectFirmware(ver, caps);
-    if (!info.compatible || (!initialize && !info.board5016B)) {
-      throw Error('燒錄後版本或 5016B 板型驗證未通過：' + info.message);
+    if (!info.compatible || !info.board) {
+      throw Error('燒錄後版本或板型驗證未通過：' + info.message);
+    }
+    if (!initialize && boardBefore && info.board !== boardBefore) {
+      throw Error(`燒錄後板型與燒錄前不同（燒錄前 ${boardBefore}、燒錄後 ${info.board}），請老師檢查。`);
+    }
+    if (initialize && info.board !== boardType) {
+      throw Error('燒錄後板型與選擇的不同：' + info.message);
     }
 
     onProgress({

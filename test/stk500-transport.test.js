@@ -11,6 +11,7 @@ function createMockOptibootTransport({
   signature = [0x1e, 0x95, 0x0f],
   corruptReadbackByteAt = -1,
   appResponder = cmd => (cmd === 'G 10' ? 'Arduino:3.1.0' : cmd === 'G 1' ? '10,11,60:5' : 'OK'),
+  onFlashed = () => {},
 } = {}) {
   const flash = new Uint8Array(32768).fill(0xff);
   let openBaud = 0;
@@ -58,6 +59,7 @@ function createMockOptibootTransport({
       } else if (cmd === 0x75 && bytes[1] === 0x20) { // STK_READ_SIGN
         rxQueue.push(0x14, ...signature, 0x10);
       } else if (cmd === 0x50 || cmd === 0x51) { // ENTER / LEAVE PROGMODE
+        if (cmd === 0x51 && flashWrites) onFlashed();
         rxQueue.push(0x14, 0x10);
       } else if (cmd === 0x55) { // STK_LOAD_ADDRESS (word address LE)
         wordAddr = bytes[1] | (bytes[2] << 8);
@@ -224,4 +226,46 @@ test('BoardSession bridges Board directly to SerialTransport and handles blank-b
   board.firmwareBlocked = false;
   await board.servo(90);
   assert.equal(await session.request('IsConnectedWithMode'), '1');
+});
+
+async function qunoSession(initialTag, {retag = null} = {}) {
+  const hex = fs.readFileSync('firmware/YZES5016B.hex', 'utf8');
+  const hash = await sha256Hex(hex);
+  const state = {eeprom920: initialTag, sent: []};
+  const mockSerial = createMockOptibootTransport({
+    validBaud: 115200,
+    appResponder: cmd => {
+      state.sent.push(cmd);
+      if (cmd === 'G 10') return 'Arduino:3.1.0';
+      if (cmd === 'G 1') return `10,11,13,14,16,21,25,26,31,32,44,45,48,54,60,70:${state.eeprom920}`;
+      const w = cmd.match(/^S 32 920 (\d+)$/);
+      if (w) { state.eeprom920 = Number(w[1]); return 'OK'; }
+      if (cmd === 'G 33 920') return String(state.eeprom920);
+      return 'OK';
+    },
+    onFlashed: () => { if (retag !== null) state.eeprom920 = retag; },
+  });
+  const session = new BoardSession({serialTransport: mockSerial, firmwareHex: hex, firmwareSha256: hash, bootDelayMs: 0, sleep: async () => {}});
+  const ports = await session.listAuthorizedPorts();
+  return {session, state, portId: ports[0].id};
+}
+
+test('first setup as Quno writes board tag 6 and reports a Quno', async () => {
+  const {session, state, portId} = await qunoSession(255);
+  const res = await session.flashFirmware({portId, initialize: true, boardType: 'quno'});
+  assert.ok(state.sent.includes('S 32 920 6'));
+  assert.ok(!state.sent.includes('S 32 920 5'));
+  assert.equal(res.info.board, 'quno');
+});
+
+test('firmware update on a Quno keeps tag 6 and never writes the 5016B tag', async () => {
+  const {session, state, portId} = await qunoSession(6);
+  const res = await session.flashFirmware({portId});
+  assert.equal(res.info.board, 'quno');
+  assert.ok(!state.sent.some(c => c.startsWith('S 32 920')));
+});
+
+test('firmware update fails when the board tag changes across the flash', async () => {
+  const {session, portId} = await qunoSession(6, {retag: 5});
+  await assert.rejects(session.flashFirmware({portId}), /燒錄後板型與燒錄前不同/);
 });
