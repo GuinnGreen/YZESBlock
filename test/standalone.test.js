@@ -316,3 +316,50 @@ test("Quno needs capabilities 70 and 72 for standalone mode; 5016B only 70", () 
   assert.equal(inspectFirmware("Arduino:3.1.0", `${caps},72:6`).standaloneVm, true);
   assert.equal(inspectFirmware("Arduino:3.1.0", `${caps}:5`).standaloneVm, true);
 });
+
+function fakeBoardSession({ tag, caps }) {
+  const session = new BoardSession({ simulatorTransport: new SimulatorTransport() });
+  session.mode = "physical";
+  const sent = [];
+  let length = 0;
+  session.sendCommand = async (cmd) => {
+    sent.push(cmd);
+    if (cmd === "G 10") return "Arduino:3.1.0\r\n";
+    if (cmd === "G 1") return `${caps}:${tag}\r\n`;
+    if (cmd === "G 70") return `1,0,${Math.max(0, length - 8)}\r\n`;
+    if (cmd.startsWith("S 70 ")) length += (cmd.split(" ")[3].length / 2);
+    return "OK\r\n";
+  };
+  return { session, sent, setLen: (n) => { length = n; } };
+}
+const BASE_CAPS = "10,11,13,14,16,21,25,26,31,32,44,45,48,54,60,70";
+
+test("compiled program records which board it was compiled for", () => {
+  assert.equal(compileStandaloneTargets(qunoButtonRgbProject(), { board: "quno" }).board, "quno");
+});
+
+test("standalone upload refuses a program compiled for the other board before touching the VM", async () => {
+  const five = compileStandaloneTargets(makeFlagTargets({
+    hat: { opcode: "event_whenflagclicked", next: "m", inputs: {}, fields: {} },
+    m: { opcode: "classroom5016_motorStop", next: null, inputs: {}, fields: {} },
+  }));
+  assert.equal(five.ok, true);
+  const { session, sent } = fakeBoardSession({ tag: 6, caps: BASE_CAPS + ",72" });
+  await assert.rejects(session.uploadStandaloneProgram(five), /5016B.*Quno|Quno.*5016B/);
+  assert.ok(!sent.includes("S 71 0"), sent.join(" | "));
+});
+
+test("standalone upload on a Quno without capability 72 asks for a firmware upgrade and never sends S 71 0", async () => {
+  const quno = compileStandaloneTargets(qunoButtonRgbProject(), { board: "quno" });
+  const { session, sent } = fakeBoardSession({ tag: 6, caps: BASE_CAPS });
+  await assert.rejects(session.uploadStandaloneProgram(quno), (err) => err.needsFirmwareUpgrade === true);
+  assert.ok(!sent.includes("S 71 0"), sent.join(" | "));
+});
+
+test("standalone upload proceeds on a Quno with capabilities 70 and 72", async () => {
+  const quno = compileStandaloneTargets(qunoButtonRgbProject(), { board: "quno" });
+  const { session, sent } = fakeBoardSession({ tag: 6, caps: BASE_CAPS + ",72" });
+  const res = await session.uploadStandaloneProgram(quno);
+  assert.equal(res.bytes, quno.bytecode.length);
+  assert.ok(sent.includes("S 71 1"));
+});

@@ -156,7 +156,8 @@ static uint16_t vmLen = 0;
 static bool vmRunning = false;
 static bool vmWaiting = false;
 static bool vmBeepActive = false;
-static uint8_t vmBeepPin = 8;        // pin silenced when a BEEP / BEEP_PIN wait ends
+static uint8_t vmBeepPin = 8;
+static bool vmQuno = false;           // EEPROM 920 == 6, read once when the program starts        // pin silenced when a BEEP / BEEP_PIN wait ends
 static unsigned long vmWaitUntil = 0;
 
 static inline void vmPush(float v) {
@@ -228,6 +229,7 @@ static bool vmStart() {
   vmSp = 0;
   vmPc = 0;
   vmLen = len;
+  vmQuno = EEPROM.read(BOARD_TAG) == 6;
   for (uint8_t i = 0; i < 16; i++) vmVars[i] = 0.0f;
   vmRunning = true;
   return true;
@@ -246,6 +248,13 @@ static void vmStep() {
   }
   if (vmPc >= vmLen) { vmStop(false); return; }
   uint8_t op = vmReadU8();
+  // Safety net on a Quno: the 5016B hardware ops use fixed pins (WS2812 on D4, motor on D2/D3),
+  // and D2/D4 are Quno buttons that must never be driven.
+  if (vmQuno && op >= 0x30 && op <= 0x47) { vmStop(true); return; }
+  if (vmQuno && (op == 0x50 || op == 0x53 || op == 0x54 || op == 0x56 || op == 0x57)) {
+    uint8_t p = EEPROM.read(VM_EE_BASE + VM_HDR_SIZE + vmPc);
+    if (p == 2 || p == 4) { vmStop(true); return; }
+  }
   switch (op) {
     case 0x01: vmPush((float)(int16_t)vmReadU16()); break;
     case 0x02: vmPush(vmReadF32()); break;

@@ -263,6 +263,19 @@ export class BoardSession {
     if (this.mode === 'disconnected') {
       throw Error('請先連接 5016B 電控板再燒錄獨立執行程式。');
     }
+    // Check the board before S 71 0: old firmware stops with 5016B pins, and a program for the
+    // other board would drive the wrong pins (Quno D2/D4 are buttons).
+    const info = inspectFirmware(await this.sendCommand('G 10'), await this.sendCommand('G 1'));
+    const want = compiled.board || '5016B';
+    const names = {'5016B': '5016B', quno: 'Quno'};
+    if (info.board && info.board !== want) {
+      throw Error(`這個作品是 ${names[want]} 的積木，目前連的是 ${names[info.board]}，無法燒錄。`);
+    }
+    if (!info.standaloneVm) {
+      const err = Error(`這片 ${names[info.board] || '電控板'} 的韌體尚未支援獨立執行模式，請先升級韌體。`);
+      err.needsFirmwareUpgrade = true;
+      throw err;
+    }
     onProgress({stage: 'stop', percent: 5, message: '正在停止板子上的舊程式…'});
     const stopReply = (await this.sendCommand('S 71 0', {timeoutMs: 2500})).trim();
     if (stopReply !== 'OK') {

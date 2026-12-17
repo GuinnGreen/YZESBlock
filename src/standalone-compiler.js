@@ -772,6 +772,7 @@ export function compileStandaloneTargets(targets, { autoRun = true, board = "501
 
   if (flagScripts.length === 0) {
     return {
+      board,
       ok: false,
       bytecode: new Uint8Array(0),
       payload: new Uint8Array(0),
@@ -798,6 +799,7 @@ export function compileStandaloneTargets(targets, { autoRun = true, board = "501
 
   if (errors.length > 0) {
     return {
+      board,
       ok: false,
       bytecode,
       payload: new Uint8Array(0),
@@ -811,6 +813,7 @@ export function compileStandaloneTargets(targets, { autoRun = true, board = "501
   const payload = buildStandalonePayload(bytecode, { autoRun });
   const hexChunks = chunkPayloadForSerial(payload);
   return {
+    board,
     ok: true,
     bytecode,
     payload,

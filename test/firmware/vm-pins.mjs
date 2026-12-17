@@ -64,6 +64,15 @@ check('stopping on a Quno never makes D2 or D4 outputs', () => {
   b.edges = []; b.run(30);
   assert.equal(b.edges.filter(e => e[0] === 'D3').length, 0);       // buzzer silenced
 });
+check('on a Quno, 5016B hardware ops and output ops on D2/D4 stop the program', () => {
+  for (const code of [[...i16(50), 0x3b, 0x23], [...i16(1), 0x50, 2, 0x23], [...i16(1), 0x50, 4, 0x23]]) {
+    const b = new Board(HEX, {boardType: 6});
+    load(b, code);
+    b.run(20);
+    assert.equal(b.cpu.data[DDRD] & 0b10100, 0);
+    assert.match(b.cmd('G 70'), /^1,0,/);                            // stopped, not running
+  }
+});
 
 let failures = 0;
 for (const [name, fn] of checks) {

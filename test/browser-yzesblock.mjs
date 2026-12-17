@@ -305,6 +305,23 @@ try {
     return qunoPage.evaluate(() => document.querySelector('input[name="yzes-board-type"]:checked')?.value);
   };
   assert.equal(await dialogBoard(), 'quno');                                    // remembered board
+  const mismatch = await qunoPage.evaluate(async () => {
+    const app = window.YZESBlock;
+    let asked = '';
+    window.confirm = (msg) => { asked = msg; return false; };
+    app.session.promptUserForPort = async () => {
+      const port = { id: 'USB-2341:0043', info: { usbVendorId: 0x2341 } };
+      app.session.knownPorts.set(port.id, port);
+      return port;
+    };
+    let flashed = false;
+    app.session.flashFirmware = async () => { flashed = true; return {}; };
+    const error = await app.flashUSBBoard({ initialize: true, boardType: '5016B' }).then(() => '', e => e.message);
+    return { asked, flashed, error };
+  });
+  assert.match(mismatch.asked, /看起來是 Quno/);
+  assert.equal(mismatch.flashed, false);
+  assert.match(mismatch.error, /已取消/);
   await qunoPage.evaluate(() => {
     const app = window.YZESBlock;
     app.setBoardType('5016B');

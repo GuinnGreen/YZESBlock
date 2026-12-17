@@ -63,3 +63,12 @@ test("toolbox shows only the connected board's category", () => {
   assert.deepEqual(filterBoardCategories(items, "quno").map((i) => i.id), ["quno", "classroomAI"]);
   assert.deepEqual(filterBoardCategories(items, "5016B").map((i) => i.id), ["classroom5016", "classroomAI"]);
 });
+
+test("a ticked monitor of the other board's block stays quiet instead of repeating an error", async () => {
+  const { hardware, notices, sent } = setup("quno");
+  const util = { thread: { updateMonitor: true } };
+  const value = await hardware.distance({}, util);
+  assert.equal(value, "");
+  assert.deepEqual(notices, []);
+  assert.deepEqual(sent, []);
+});

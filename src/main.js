@@ -16,6 +16,7 @@ import {
 } from "./model-files.js";
 import { extensions, labelHardwareXML, labelAIXML, labelQunoXML, filterBoardCategories } from "./extensions.js";
 import { buildUI } from "./ui.js";
+import { defaultBoardForPort } from "./firmware.js";
 import { renderLine } from "./oled-text.js";
 import { createSerialTransport } from "./transport/serial-transport.js";
 import { SimulatorTransport } from "./simulator/simulator-transport.js";
@@ -217,6 +218,16 @@ app.flashUSBBoard = async ({ portId = null, initialize = false, boardType = app.
       const picked = await session.promptUserForPort();
       targetPort = picked.id;
     }
+    const portBoard = defaultBoardForPort(session.knownPorts?.get(targetPort) || { id: targetPort });
+    if (
+      initialize &&
+      portBoard !== boardType &&
+      !window.confirm(
+        `這個連接埠看起來是 ${BOARD_LABEL[portBoard]}，但你選的是 ${BOARD_LABEL[boardType] || boardType}。確定要把它設定成 ${BOARD_LABEL[boardType] || boardType} 嗎？`,
+      )
+    ) {
+      throw Error("已取消，請重新選擇板型。");
+    }
     const res = await session.flashFirmware({
       portId: targetPort,
       initialize,
@@ -258,29 +269,15 @@ app.uploadStandalone = async ({ upgradeFirmware = false, onProgress = () => {} }
       onProgress({ stage: "connect", percent: 5, message: "正在連接 USB 電控板…" });
       const res = await session.autoConnect({ allowPrompt: true });
       if (!res.connected) {
-        if (!upgradeFirmware) {
-          const err = Error("尚未偵測到支援獨立執行的 5016B 韌體，請先升級韌體。");
-          err.needsFirmwareUpgrade = true;
-          err.portId = res.port;
-          throw err;
-        }
-        const fw = await session.flashFirmware({
-          portId: res.port,
-          initialize: true,
-          boardType: app.board.boardType,
-          onProgress: (p) =>
-            onProgress({
-              stage: "firmware",
-              percent: Math.round((p.percent || 0) * 0.7),
-              message: `升級韌體中：${p.message}`,
-            }),
-        });
-        app.oledBitmapCapable = !!fw.info?.oledBitmap;
-        app.standaloneVmCapable = !!fw.info?.standaloneVm;
-      } else {
-        app.oledBitmapCapable = !!res.info?.oledBitmap;
-        app.standaloneVmCapable = !!res.info?.standaloneVm;
+        // Unknown board: the teacher must pick 5016B or Quno in first-time setup; never tag it silently.
+        const err = Error("尚未偵測到設定好的電控板，請先完成首次設定（選擇板型並燒錄韌體）。");
+        err.needsSetup = true;
+        err.portId = res.port;
+        throw err;
       }
+      app.oledBitmapCapable = !!res.info?.oledBitmap;
+      app.standaloneVmCapable = !!res.info?.standaloneVm;
+      app.setBoardType(res.info?.board);
       app.board.firmwareBlocked = false;
       app.board.mode = "physical";
     }

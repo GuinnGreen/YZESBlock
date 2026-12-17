@@ -521,6 +521,10 @@ export function buildUI(app) {
         } catch (err) {
           caption.textContent = "燒錄未完成：" + err.message;
           barInner.style.background = "#b85c4f";
+          if (err.needsSetup) {
+            openFirmwareDialog({ portId: err.portId, reason: err.message.replace(/。$/, ""), initialize: true });
+            return;
+          }
           if (err.needsFirmwareUpgrade) {
             upgradeAndUploadBtn.hidden = false;
             upgradeAndUploadBtn.disabled = false;

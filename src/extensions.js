@@ -107,6 +107,8 @@ export function extensions(app) {
   const onBoard = (type, fn) =>
     function (...args) {
       const current = board.boardType || "5016B";
+      // A ticked stage monitor re-runs every frame: stay quiet rather than repeat the error.
+      if (current !== type && args[1]?.thread?.updateMonitor) return "";
       if (current !== type)
         throw Error(`這是 ${BOARD_NAMES[type]} 的積木，目前連的是 ${BOARD_NAMES[current]}`);
       return fn.apply(this, args);
