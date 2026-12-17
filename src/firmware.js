@@ -35,7 +35,9 @@ export function inspectFirmware(version, capabilities) {
   const boardQuno = board === 'quno';
   // Capability 60 (OLED bitmap) and 70 (standalone VM) only exist in the YZES firmware.
   const oledBitmap = valid && matches.some(m => m[1].split(',').some(id => Number(id) === 60));
-  const standaloneVm = valid && matches.some(m => m[1].split(',').some(id => Number(id) === 70));
+  const hasCap = id => valid && matches.some(m => m[1].split(',').some(c => Number(c) === id));
+  // Quno standalone programs use the pin-addressed VM ops of capability 72.
+  const standaloneVm = hasCap(70) && (board !== 'quno' || hasCap(72));
   return {version: normalizedVersion, rawVersion, rawCapabilities, boardType, reason, oledBitmap, standaloneVm,
     message: messages[reason], board, board5016B, boardQuno, compatible: board !== null && accepted.has(normalizedVersion)};
 }

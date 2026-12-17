@@ -238,7 +238,7 @@ app.flashUSBBoard = async ({ portId = null, initialize = false, onProgress = () 
 
 app.compileStandalone = () => {
   const targets = extractTargetsFromVM(app.vm);
-  return compileStandaloneTargets(targets, { autoRun: true });
+  return compileStandaloneTargets(targets, { autoRun: true, board: app.board.boardType });
 };
 
 app.uploadStandalone = async ({ upgradeFirmware = false, onProgress = () => {} } = {}) => {

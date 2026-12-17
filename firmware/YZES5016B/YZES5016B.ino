@@ -404,7 +404,8 @@ static void vmStep() {
       uint8_t trig = vmReadU8();
       uint8_t echo = vmReadU8();
       unsigned long us = echoMicros(trig, echo);
-      vmPush(us == 0 ? 0.0f : us / 57.0f);
+      float cm = us / 57.0f;
+      vmPush(us == 0 || cm >= 200.0f ? 999.0f : cm);  // same "no echo" value as the editor (NO_ECHO_CM)
       break;
     }
     default: vmStop(false); break;
