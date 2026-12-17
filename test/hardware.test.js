@@ -218,3 +218,75 @@ test("older 5×5 patterns retain their rows in the upper left of the 8×8 matrix
   await board.matrix("10001" + "00000".repeat(3) + "10001");
   assert.deepEqual(sent, ["S 44 12 10 11 0 1 8800000088000000"]);
 });
+import { NO_ECHO_CM, QUNO_OUTPUT_PINS, QUNO_PWM_PINS, QUNO_SERVO_PINS, QUNO_ANALOG_PINS } from "../src/board.js";
+function qunoBoard(reply = () => "OK") {
+  const cmds = [];
+  const b = new Board(async (p, q) => {
+    if (p === "IsConnectedWithMode") return "1";
+    cmds.push(q.Data);
+    return reply(q.Data);
+  });
+  b.boardType = "quno";
+  return { b, cmds };
+}
+const DRIVES_BUTTON_PIN = /^S (11|13|21|31|47|50|90) [24]\b/;
+test("Quno RGB maps red/green/blue onto D10/D9/D11 with clamping", async () => {
+  const { b, cmds } = qunoBoard();
+  await b.qunoRGB(255, 0, 128);
+  await b.qunoRGB(300, -5, 12.4);
+  assert.deepEqual(cmds, ["S 13 10 255", "S 13 9 0", "S 13 11 128", "S 13 10 255", "S 13 9 0", "S 13 11 12"]);
+});
+test("Quno buttons are read without pull-up and pressed reads true", async () => {
+  const { b, cmds } = qunoBoard((c) => (c === "G 12 2 1" ? "1" : "0"));
+  assert.equal(await b.qunoButton("left"), true);
+  assert.equal(await b.qunoButton("right"), false);
+  assert.deepEqual(cmds, ["G 12 2 1", "G 12 4 1"]);
+  await assert.rejects(async () => b.qunoButton("middle"));
+});
+test("Quno distance treats no echo and the 244 cm glitch as very far", async () => {
+  for (const [raw, expected] of [["244.75", NO_ECHO_CM], ["0.00", NO_ECHO_CM], ["57.49", 57.49]]) {
+    const { b, cmds } = qunoBoard(() => raw);
+    assert.equal(await b.qunoDistance(), expected);
+    assert.deepEqual(cmds, ["G 91 14 15"]);
+  }
+});
+test("Quno buzzer plays on D3 and silences with noTone, never S 50", async () => {
+  const { b, cmds } = qunoBoard();
+  await b.qunoTone("中音 Do");
+  await b.qunoSilence();
+  await b.qunoBeep("中音 Do", 0);
+  assert.deepEqual(cmds, ["S 47 3 262", "S 31 3 0 0", "S 47 3 262", "S 31 3 0 0"]);
+});
+test("Quno pin blocks reject pins outside the white lists and send nothing", async () => {
+  const { b, cmds } = qunoBoard();
+  await assert.rejects(async () => b.pinWrite(2, 1));
+  await assert.rejects(async () => b.pinWrite(4, 1));
+  await assert.rejects(async () => b.pwmWrite(9, 10));
+  await assert.rejects(async () => b.qunoServo(4, 90));
+  await assert.rejects(async () => b.analogPinRead(2));
+  assert.deepEqual(cmds, []);
+  await b.pinWrite(13, 1);
+  await b.pwmWrite(5, 300);
+  await b.qunoServo(6, 200);
+  assert.deepEqual(cmds, ["S 11 13 1", "S 13 5 255", "S 21 6 180"]);
+  assert.deepEqual(QUNO_PWM_PINS, [5, 6]);
+  assert.deepEqual(QUNO_OUTPUT_PINS, [5, 6, 7, 8, 12, 13, 16, 17, 18, 19]);
+  assert.deepEqual(QUNO_SERVO_PINS, [5, 6, 7, 8, 12, 13]);
+  assert.deepEqual(QUNO_ANALOG_PINS, [14, 15, 16, 17, 18, 19]);
+});
+test("Quno pin reads use no pull-up and analog reads return the raw value", async () => {
+  const { b, cmds } = qunoBoard((c) => (c.startsWith("G 14") ? "512" : "1"));
+  assert.equal(await b.pinRead(7), true);
+  assert.equal(await b.analogPinRead(16), 512);
+  assert.deepEqual(cmds, ["G 12 7 1", "G 14 16"]);
+});
+test("SAFETY: stopping a Quno never drives the button pins D2/D4", async () => {
+  const { b, cmds } = qunoBoard();
+  await b.stop();
+  assert.ok(cmds.length > 0);
+  for (const c of cmds) {
+    assert.doesNotMatch(c, DRIVES_BUTTON_PIN);
+    assert.doesNotMatch(c, /^S (50|90) /);
+  }
+  assert.deepEqual(cmds, ["S 31 3 0 0", "S 13 10 0", "S 13 9 0", "S 13 11 0"]);
+});
