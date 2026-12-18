@@ -1,5 +1,12 @@
 import { palette } from "./theme.js";
-import { NOTES } from "./board.js";
+import {
+  NOTES,
+  QUNO_OUTPUT_PINS,
+  QUNO_INPUT_PINS,
+  QUNO_ANALOG_PINS,
+  QUNO_PWM_PINS,
+  QUNO_SERVO_PINS,
+} from "./board.js";
 import { Cancelled, numeric } from "./core.js";
 const n = (defaultValue) => ({ type: "number", defaultValue });
 const s = (defaultValue, menu) => ({
@@ -40,6 +47,42 @@ export const aiGroups = [
   ["micOn", "麥克風"],
   ["classify", "辨識結果"],
 ];
+export const qunoGroups = [
+  ["button", "板上零件"],
+  ["servo", "外接零件"],
+  ["pinWrite", "腳位"],
+];
+export const BOARD_CATEGORIES = { "5016B": "classroom5016", quno: "quno" };
+// Only the connected board's category is shown; the other stays registered so projects still load.
+export function filterBoardCategories(items, boardType) {
+  const hidden = Object.entries(BOARD_CATEGORIES)
+    .filter(([type]) => type !== boardType)
+    .map(([, id]) => id);
+  return items.filter((item) => !hidden.includes(item.id));
+}
+export const labelQunoXML = (xml) => labelGroupsXML(xml, "quno", qunoGroups);
+const BOARD_NAMES = { "5016B": "5016B", quno: "Quno" };
+// When a loaded project only uses the other board's blocks, say so right away instead of
+// waiting for the green flag. Returns "" when the project fits the current board.
+export function projectBoardNotice(targets, boardType) {
+  const used = new Set();
+  for (const target of targets || [])
+    for (const block of Object.values(target?.blocks?._blocks || {})) {
+      const op = block?.opcode || "";
+      if (op.includes("_menu_")) continue;
+      if (op.startsWith("classroom5016_")) used.add("5016B");
+      else if (op.startsWith("quno_")) used.add("quno");
+    }
+  const current = boardType === "quno" ? "quno" : "5016B";
+  if (used.size !== 1 || used.has(current)) return "";
+  const other = [...used][0];
+  return `這個作品用的是 ${BOARD_NAMES[other]} 的積木，目前是 ${BOARD_NAMES[current]} 積木；請接上 ${BOARD_NAMES[other]} 再執行`;
+}
+const pinText = (pin) => (pin >= 14 ? `A${pin - 14}` : String(pin));
+const pinMenu = (pins) => ({
+  acceptReporters: false,
+  items: pins.map((pin) => ({ text: pinText(pin), value: String(pin) })),
+});
 export const labelHardwareXML = (xml) =>
   labelGroupsXML(xml, "classroom5016", hardwareGroups);
 export const labelAIXML = (xml) => labelGroupsXML(xml, "classroomAI", aiGroups);
@@ -76,6 +119,27 @@ export function extensions(app) {
     return "";
   }
   const monitorReads = new Map();
+  // Blocks of one board never send commands to the other board.
+  const onBoard = (type, fn) =>
+    function (...args) {
+      const current = board.boardType || "5016B";
+      // A ticked stage monitor re-runs every frame: stay quiet rather than repeat the error.
+      if (current !== type && args[1]?.thread?.updateMonitor) return "";
+      if (current !== type && board.firmwareBlocked)
+        throw Error(`這是 ${BOARD_NAMES[type]} 的積木，請接上 ${BOARD_NAMES[type]} 再執行`);
+      if (current !== type)
+        throw Error(`這是 ${BOARD_NAMES[type]} 的積木，目前連的是 ${BOARD_NAMES[current]}`);
+      return fn.apply(this, args);
+    };
+  // A ticked stage monitor re-runs every frame: share one read per 300 ms and stay quiet on failure.
+  const monitored = (key, util, read) => {
+    if (!util?.thread?.updateMonitor) return read();
+    const last = monitorReads.get(key);
+    if (last && Date.now() - last.at < 300) return last.value;
+    const value = read().catch(() => "");
+    monitorReads.set(key, { at: Date.now(), value });
+    return value;
+  };
   const hardware = {
     getInfo() {
       return {
@@ -197,7 +261,81 @@ export function extensions(app) {
     });
   for (const [key, value] of Object.entries(hardware))
     if (key !== "getInfo" && typeof value === "function")
-      hardware[key] = protect(value, true);
+      hardware[key] = protect(onBoard("5016B", value), true);
+  const quno = {
+    getInfo() {
+      return {
+        id: "quno",
+        name: "Quno",
+        color1: palette.quno[0],
+        color2: palette.quno[1],
+        color3: palette.quno[2],
+        blocks: [
+          reporter("button", "[SIDE] 被按下？", { SIDE: s("left", "buttons") }, true),
+          command("rgb", "RGB 燈設為 紅 [R] 綠 [G] 藍 [B]", { R: n(255), G: n(0), B: n(0) }),
+          command("rgbOff", "關閉 RGB 燈"),
+          command("beep", "蜂鳴器播放 [NOTE] [SECONDS] 秒並等待", {
+            NOTE: s("中音 Do", "notes"),
+            SECONDS: n(0.5),
+          }),
+          command("tone", "蜂鳴器持續播放 [NOTE]", { NOTE: s("中音 Do", "notes") }),
+          command("silence", "停止蜂鳴器"),
+          reporter("distance", "超音波距離（公分）"),
+          command("servo", "伺服馬達 腳位 [PIN] 轉到 [ANGLE] 度", {
+            PIN: s("6", "servoPins"),
+            ANGLE: n(90),
+          }),
+          command("pinWrite", "數位腳位 [PIN] 輸出 [LEVEL]", {
+            PIN: s("13", "outputPins"),
+            LEVEL: s("1", "levels"),
+          }),
+          reporter("pinRead", "數位腳位 [PIN] 讀取", { PIN: s("13", "inputPins") }, true),
+          reporter("analogRead", "類比腳位 [PIN] 讀取", { PIN: s("16", "analogPins") }),
+          command("pwmWrite", "PWM 腳位 [PIN] 輸出 [VALUE]", {
+            PIN: s("5", "pwmPins"),
+            VALUE: n(0),
+          }),
+        ],
+        menus: {
+          buttons: {
+            acceptReporters: false,
+            items: [
+              { text: "左鍵（紅）", value: "left" },
+              { text: "右鍵（藍）", value: "right" },
+            ],
+          },
+          notes: { acceptReporters: false, items: Object.keys(NOTES) },
+          levels: {
+            acceptReporters: false,
+            items: [
+              { text: "高", value: "1" },
+              { text: "低", value: "0" },
+            ],
+          },
+          outputPins: pinMenu(QUNO_OUTPUT_PINS),
+          inputPins: pinMenu(QUNO_INPUT_PINS),
+          analogPins: pinMenu(QUNO_ANALOG_PINS),
+          pwmPins: pinMenu(QUNO_PWM_PINS),
+          servoPins: pinMenu(QUNO_SERVO_PINS),
+        },
+      };
+    },
+    button: (a, util) => monitored("button:" + a.SIDE, util, () => board.qunoButton(a.SIDE)),
+    rgb: (a) => board.qunoRGB(a.R, a.G, a.B),
+    rgbOff: () => board.qunoRGB(0, 0, 0),
+    beep: (a) => board.qunoBeep(a.NOTE, a.SECONDS),
+    tone: (a) => board.qunoTone(a.NOTE),
+    silence: () => board.qunoSilence(),
+    distance: (a, util) => monitored("quno:distance", util, () => board.qunoDistance()),
+    servo: (a) => board.qunoServo(a.PIN, a.ANGLE),
+    pinWrite: (a) => board.qunoPinWrite(a.PIN, a.LEVEL),
+    pinRead: (a, util) => monitored("pin:" + a.PIN, util, () => board.qunoPinRead(a.PIN)),
+    analogRead: (a, util) => monitored("analog:" + a.PIN, util, () => board.qunoAnalogRead(a.PIN)),
+    pwmWrite: (a) => board.qunoPwmWrite(a.PIN, a.VALUE),
+  };
+  for (const [key, value] of Object.entries(quno))
+    if (key !== "getInfo" && typeof value === "function")
+      quno[key] = protect(onBoard("quno", value), true);
   const intelligence = {
     getInfo() {
       return {
@@ -256,5 +394,5 @@ export function extensions(app) {
     score: protect((a) => ai.score(a.LABEL)),
     ready: () => !!ai.model,
   };
-  return [hardware, intelligence];
+  return [hardware, intelligence, quno];
 }

@@ -52,7 +52,7 @@ try {
   });
   assert.match(bootState.title, /YZESBlock/);
   assert.match(bootState.brand, /YZESBlock/);
-  assert.equal(bootState.status, '電控板：尚未連線');
+  assert.equal(bootState.status, '5016B：尚未連線');
   assert(bootState.targets.includes('藍衣吉祥物') && bootState.targets.includes('粉紅衣吉祥物'));
   assert.equal(bootState.hasHw, true);
   assert.equal(bootState.hasAi, true);
@@ -183,7 +183,7 @@ try {
     };
   });
   assert(flashCheck.pagesWritten > 50);
-  assert.equal(flashCheck.badge, '電控板：USB 已連線（中文 OLED）');
+  assert.equal(flashCheck.badge, '5016B：USB 已連線（中文 OLED）');
   assert.equal(flashCheck.oledBitmap, true);
   console.log('PASS 3: Browser-native Web Serial STK500v1 flashing & EEPROM initialization verified');
 
@@ -289,6 +289,82 @@ try {
   assert.match(offlineTitle, /YZESBlock/);
   await context.setOffline(false);
   console.log('PASS 5: PWA Service Worker true offline reload verified');
+
+  // 6. Quno: stored board type swaps the toolbox; first-time setup passes the chosen board type
+  const qunoContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const qunoPage = await qunoContext.newPage();
+  qunoPage.on('pageerror', err => pageErrors.push(err.message));
+  await qunoPage.addInitScript(() => localStorage.setItem('yzesblock.boardType', 'quno'));
+  await qunoPage.goto(URL_BASE, { waitUntil: 'load' });
+  await qunoPage.waitForFunction(() => window.YZESBlock?.vm?.runtime?.targets?.length >= 3 && window.YZESBlock?.ui, null, { timeout: 30000 });
+  const qunoToolbox = await qunoPage.evaluate(() => window.YZESBlock.vm.runtime.getBlocksXML().map(c => c.id));
+  assert(qunoToolbox.includes('quno') && !qunoToolbox.includes('classroom5016'), qunoToolbox.join(','));
+  assert.equal(await qunoPage.locator('#yzes-board-status').innerText(), 'Quno：尚未連線');
+  const simMemory = await qunoPage.evaluate(async () => {
+    const app = window.YZESBlock;
+    await app.connectSimulator();
+    const during = app.vm.runtime.getBlocksXML().some(c => c.id === 'classroom5016');
+    return { during, stored: localStorage.getItem('yzesblock.boardType') };
+  });
+  assert.deepEqual(simMemory, { during: true, stored: 'quno' });               // simulator shows 5016B but is not remembered
+  const loadNotice = await qunoPage.evaluate(async () => {
+    const app = window.YZESBlock;
+    await app.disconnectBoard();
+    app.setBoardType('quno');
+    const notices = [];
+    const original = app.notify;
+    app.notify = (m) => { notices.push(m); return original(m); };
+    const project = JSON.parse(JSON.stringify(app.vm.toJSON ? JSON.parse(app.vm.toJSON()) : {}));
+    const sprite = project.targets.find(t => !t.isStage);
+    sprite.blocks = {
+      hat: { opcode: 'event_whenflagclicked', next: 'srv', parent: null, inputs: {}, fields: {}, shadow: false, topLevel: true, x: 0, y: 0 },
+      srv: { opcode: 'classroom5016_servo', next: null, parent: 'hat', inputs: { ANGLE: [1, [4, '90']] }, fields: {}, shadow: false, topLevel: false },
+    };
+    await app.vm.loadProject(project);
+    app.notify = original;
+    return notices.join(' | ');
+  });
+  assert.match(loadNotice, /這個作品用的是 5016B 的積木，目前是 Quno 積木/);
+  const dialogBoard = async () => {
+    await qunoPage.evaluate(() => window.YZESBlock.ui.teacher());
+    await qunoPage.getByRole('button', { name: '修復／更新電控板韌體（5016B／Quno）', exact: true }).click();
+    return qunoPage.evaluate(() => document.querySelector('input[name="yzes-board-type"]:checked')?.value);
+  };
+  assert.equal(await dialogBoard(), 'quno');                                    // remembered board
+  const mismatch = await qunoPage.evaluate(async () => {
+    const app = window.YZESBlock;
+    let asked = '';
+    window.confirm = (msg) => { asked = msg; return false; };
+    app.session.promptUserForPort = async () => {
+      const port = { id: 'USB-2341:0043', info: { usbVendorId: 0x2341 } };
+      app.session.knownPorts.set(port.id, port);
+      return port;
+    };
+    let flashed = false;
+    app.session.flashFirmware = async () => { flashed = true; return {}; };
+    const error = await app.flashUSBBoard({ initialize: true, boardType: '5016B' }).then(() => '', e => e.message);
+    return { asked, flashed, error };
+  });
+  assert.match(mismatch.asked, /看起來是 Quno/);
+  assert.equal(mismatch.flashed, false);
+  assert.match(mismatch.error, /已取消/);
+  await qunoPage.evaluate(() => {
+    const app = window.YZESBlock;
+    app.setBoardType('5016B');
+    app.session.knownPorts.set('USB-2341:0043', { id: 'USB-2341:0043', info: { usbVendorId: 0x2341 } });
+    app.session.activePort = 'USB-2341:0043';
+    app.flashUSBBoard = async opts => { window.__flashOpts = opts; return {}; };
+  });
+  assert.equal(await dialogBoard(), 'quno');                                    // Arduino USB chip preselects Quno
+  const dlg = qunoPage.locator('#nknu-dialog');
+  await dlg.getByLabel('同時寫入板型代碼（新板子或第一次給 YZESBlock 使用請勾選）').check();
+  await dlg.getByLabel('5016B（億載）').check();
+  await dlg.getByRole('button', { name: '選擇連接埠並開始更新韌體', exact: true }).click();
+  const flashOpts = await qunoPage.waitForFunction(() => window.__flashOpts).then(h => h.jsonValue());
+  assert.equal(flashOpts.initialize, true);
+  assert.equal(flashOpts.boardType, '5016B');
+  await qunoContext.close();
+  console.log('PASS 6: Quno toolbox swap and first-time setup board choice verified');
 
   assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`);
 } finally {

@@ -28,6 +28,24 @@ export const NOTES = Object.fromEntries(
   ),
 );
 export const NO_ECHO_CM = 999;
+// Quno (Quanta 《游於智》 board): on-board parts and the pins students may use.
+// D2/D4 are buttons wired to 5V when pressed: never drive them as outputs.
+export const QUNO_BUTTON_PINS = { left: 2, right: 4 };
+export const QUNO_RGB_PINS = { red: 10, green: 9, blue: 11 };
+export const QUNO_BUZZER_PIN = 3;
+export const QUNO_ULTRASONIC = { trig: 14, echo: 15 };
+export const QUNO_OUTPUT_PINS = [5, 6, 7, 8, 12, 13, 16, 17, 18, 19];
+export const QUNO_INPUT_PINS = QUNO_OUTPUT_PINS;
+export const QUNO_ANALOG_PINS = [14, 15, 16, 17, 18, 19];
+export const QUNO_PWM_PINS = [5, 6];
+export const QUNO_SERVO_PINS = [5, 6, 7, 8, 12, 13];
+// The ultrasonic module occasionally answers ~244 cm for a near object; treat it as no echo.
+const QUNO_MAX_CM = 200;
+function qunoPin(pin, allowed) {
+  const n = Number(pin);
+  if (!allowed.includes(n)) throw Error("這個腳位不能用在這個積木");
+  return n;
+}
 export class Board {
   constructor(request = bridge) {
     this.request = request;
@@ -35,6 +53,7 @@ export class Board {
     this.colours = Array.from({ length: 8 }, () => [0, 0, 0]);
     this.level = 100;
     this.mode = "physical";
+    this.boardType = "5016B";
     this.onDisconnect = () => {};
     this.buzzerEpoch = 0;
     this.liveAt = 0;
@@ -64,7 +83,7 @@ export class Board {
         this.liveAt = 0;
         if (!(await this.connected())) {
           this.onDisconnect();
-          throw Error("請先連接 5016B");
+          throw Error(this.boardType === "quno" ? "請先連接 Quno" : "請先連接 5016B");
         }
         this.liveAt = Date.now();
       }
@@ -86,9 +105,12 @@ export class Board {
   async stop() {
     this.buzzerEpoch++;
     this.queue.cancel();
+    const commands = this.boardType === "quno"
+      ? [`S 31 ${QUNO_BUZZER_PIN} 0 0`, ...[QUNO_RGB_PINS.red, QUNO_RGB_PINS.green, QUNO_RGB_PINS.blue].map((p) => `S 13 ${p} 0`)]
+      : ["S 90 2 3 0", "S 50 8"];
     return this.run(async () => {
       const results = [];
-      for (const command of ["S 90 2 3 0", "S 50 8"])
+      for (const command of commands)
         try { await this.send(command); } catch(e) { results.push(e); }
       if (results.length) throw Error("部分停止指令失敗，請檢查控制板。");
     }, true);
@@ -225,6 +247,84 @@ export class Board {
   }
   clearOLED() {
     return this.run(() => this.send("S 55 1 0x3C"));
+  }
+  qunoButton(side) {
+    if (!Object.hasOwn(QUNO_BUTTON_PINS, side)) throw Error("請選擇按鈕");
+    return this.run(async () => {
+      const n = sensor(await this.send(`G 12 ${QUNO_BUTTON_PINS[side]} 1`));
+      if (n !== 0 && n !== 1) throw Error("無法取得有效讀值");
+      return n === 1;
+    });
+  }
+  qunoRGB(red, green, blue) {
+    const v = [red, green, blue].map((x) => Math.round(numeric(x, 0, 255)));
+    return this.run(async (check) => {
+      for (const [pin, value] of [[QUNO_RGB_PINS.red, v[0]], [QUNO_RGB_PINS.green, v[1]], [QUNO_RGB_PINS.blue, v[2]]]) {
+        check();
+        await this.send(`S 13 ${pin} ${value}`);
+      }
+    });
+  }
+  qunoTone(note) {
+    if (!Object.hasOwn(NOTES, note)) throw Error("請選擇音符");
+    this.buzzerEpoch++;
+    return this.run(() => this.send(`S 47 ${QUNO_BUZZER_PIN} ${NOTES[note]}`));
+  }
+  qunoBeep(note, seconds) {
+    if (!Object.hasOwn(NOTES, note)) throw Error("請選擇音符");
+    const duration = numeric(seconds, 0, 3600) * 1000;
+    const token = ++this.buzzerEpoch,
+      epoch = this.queue.epoch;
+    return this.run(() => this.send(`S 47 ${QUNO_BUZZER_PIN} ${NOTES[note]}`)).then(async () => {
+      const end = Date.now() + duration;
+      while (Date.now() < end) {
+        await new Promise((r) => setTimeout(r, Math.min(50, end - Date.now())));
+        if (epoch !== this.queue.epoch) throw new Cancelled();
+      }
+      if (epoch !== this.queue.epoch) throw new Cancelled();
+      if (token === this.buzzerEpoch) await this.qunoSilence();
+    });
+  }
+  qunoSilence() {
+    this.buzzerEpoch++;
+    // noTone leaves the pin low; S 50 would drive it high.
+    return this.run(() => this.send(`S 31 ${QUNO_BUZZER_PIN} 0 0`));
+  }
+  qunoDistance() {
+    return this.run(async () => {
+      const n = sensor(await this.send(`G 91 ${QUNO_ULTRASONIC.trig} ${QUNO_ULTRASONIC.echo}`));
+      return n <= 0 || n >= QUNO_MAX_CM ? NO_ECHO_CM : n;
+    });
+  }
+  qunoServo(pin, angle) {
+    const p = qunoPin(pin, QUNO_SERVO_PINS);
+    const n = numeric(angle, 0, 180);
+    return this.run(() => this.send(`S 21 ${p} ${Math.round(n)}`));
+  }
+  qunoPinWrite(pin, level) {
+    const p = qunoPin(pin, QUNO_OUTPUT_PINS);
+    return this.run(() => this.send(`S 11 ${p} ${Number(level) ? 1 : 0}`));
+  }
+  qunoPinRead(pin) {
+    const p = qunoPin(pin, QUNO_INPUT_PINS);
+    return this.run(async () => {
+      const n = sensor(await this.send(`G 12 ${p} 1`));
+      if (n !== 0 && n !== 1) throw Error("無法取得有效讀值");
+      return n === 1;
+    });
+  }
+  qunoAnalogRead(pin) {
+    const p = qunoPin(pin, QUNO_ANALOG_PINS);
+    return this.run(async () => {
+      const n = sensor(await this.send(`G 14 ${p}`));
+      if (n < 0 || n > 1023) throw Error("無法取得有效讀值");
+      return n;
+    });
+  }
+  qunoPwmWrite(pin, value) {
+    const p = qunoPin(pin, QUNO_PWM_PINS);
+    const n = Math.round(numeric(value, 0, 255));
+    return this.run(() => this.send(`S 13 ${p} ${n}`));
   }
   read(kind) {
     const commands = {

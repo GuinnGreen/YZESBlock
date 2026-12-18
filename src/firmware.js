@@ -8,6 +8,16 @@ export function normalizeVersion(raw) {
     .replace(/^Arduino[ \t]*:[ \t]*/i, 'Arduino:')
     .replace(/^YZES-5016B[ \t]*:[ \t]*/i, 'YZES-5016B:');
 }
+// EEPROM 920 board tag written during first-time setup.
+export const BOARD_TAGS = {5: '5016B', 6: 'quno'};
+export const BOARD_TAG_OF = {'5016B': 5, quno: 6};
+// Quno uses an official-Arduino USB chip (VID 0x2341); 5016B uses a CH340. Only a preselection:
+// the teacher confirms the board type during first-time setup.
+export function defaultBoardForPort(port) {
+  const vid = port?.info?.usbVendorId;
+  if (vid === 0x2341 || (vid === undefined && /^USB-2341:/i.test(port?.id || ''))) return 'quno';
+  return '5016B';
+}
 export function inspectFirmware(version, capabilities) {
   const rawCapabilities = String(capabilities ?? "");
   const lines = rawCapabilities.split(/\r?\n|\r/).map(s => s.trim()).filter(s => s && !/^G\s+1$/.test(s));
@@ -16,9 +26,10 @@ export function inspectFirmware(version, capabilities) {
   const types = valid ? [...new Set(matches.map(m => Number(m[2])))] : [];
   const boardType = types.length === 1 ? types[0] : null;
   const reason = !lines.length ? 'empty' : !valid ? 'malformed' : types.length > 1 ? 'conflict' :
-    boardType === 5 ? 'confirmed' : [0,255].includes(boardType) ? 'unset' : 'other';
+    BOARD_TAGS[boardType] ? 'confirmed' : [0,255].includes(boardType) ? 'unset' : 'other';
+  const board = reason === 'confirmed' ? BOARD_TAGS[boardType] : null;
   const messages = {
-    confirmed: '控制板回報 5016B 板型代碼 5。',
+    confirmed: board === 'quno' ? '控制板回報 Quno 板型代碼 6。' : '控制板回報 5016B 板型代碼 5。',
     empty: '未收到板型資料。請確認 USB 連接穩定，再重新連線。',
     malformed: '板型回應格式不完整或無法解析。請將診斷資料交給老師檢查韌體。',
     conflict: '收到互相矛盾的板型代碼。請重新連線，並將診斷資料交給老師。',
@@ -27,12 +38,15 @@ export function inspectFirmware(version, capabilities) {
   };
   const rawVersion = String(version ?? '');
   const normalizedVersion = normalizeVersion(rawVersion);
-  const board5016B = reason === 'confirmed';
+  const board5016B = board === '5016B';
+  const boardQuno = board === 'quno';
   // Capability 60 (OLED bitmap) and 70 (standalone VM) only exist in the YZES firmware.
   const oledBitmap = valid && matches.some(m => m[1].split(',').some(id => Number(id) === 60));
-  const standaloneVm = valid && matches.some(m => m[1].split(',').some(id => Number(id) === 70));
+  const hasCap = id => valid && matches.some(m => m[1].split(',').some(c => Number(c) === id));
+  // Quno standalone programs use the pin-addressed VM ops of capability 72.
+  const standaloneVm = hasCap(70) && (board !== 'quno' || hasCap(72));
   return {version: normalizedVersion, rawVersion, rawCapabilities, boardType, reason, oledBitmap, standaloneVm,
-    message: messages[reason], board5016B, compatible: board5016B && accepted.has(normalizedVersion)};
+    message: messages[reason], board, board5016B, boardQuno, compatible: board !== null && accepted.has(normalizedVersion)};
 }
 export class Firmware {
   constructor({request, stop, changed, status, sleep = ms => new Promise(r => setTimeout(r, ms))}) {

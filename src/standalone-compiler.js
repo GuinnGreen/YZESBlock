@@ -1,4 +1,15 @@
-import { NOTES } from "./board.js";
+import {
+  NOTES,
+  QUNO_BUTTON_PINS,
+  QUNO_RGB_PINS,
+  QUNO_BUZZER_PIN,
+  QUNO_ULTRASONIC,
+  QUNO_OUTPUT_PINS,
+  QUNO_INPUT_PINS,
+  QUNO_ANALOG_PINS,
+  QUNO_PWM_PINS,
+  QUNO_SERVO_PINS,
+} from "./board.js";
 
 export const VM_EE_MAX = 900;
 export const VM_HDR_SIZE = 8;
@@ -52,6 +63,15 @@ export const OP = {
   READ_JOY_Y: 0x45,
   READ_JOY_BTN: 0x46,
   READ_HALL: 0x47,
+  PIN_WRITE: 0x50,
+  PIN_READ: 0x51,
+  ANALOG_READ: 0x52,
+  PWM_WRITE: 0x53,
+  TONE_PIN: 0x54,
+  SILENCE_PIN: 0x55,
+  BEEP_PIN: 0x56,
+  SERVO_PIN: 0x57,
+  READ_DIST_PINS: 0x58,
 };
 
 const SENSOR_OPS = {
@@ -64,6 +84,49 @@ const SENSOR_OPS = {
   classroom5016_joystickPressed: OP.READ_JOY_BTN,
   classroom5016_hall: OP.READ_HALL,
 };
+
+// Short names used when a project mixes blocks of the other board.
+const BLOCK_LABELS = {
+  classroom5016_setStripRGB: "RGB 燈條設為紅綠藍",
+  classroom5016_ledRGB: "RGB 燈設為紅綠藍",
+  classroom5016_ledOneRGB: "第幾顆 RGB 燈設為紅綠藍",
+  classroom5016_ledAll: "全部 RGB 燈設為顏色",
+  classroom5016_ledOne: "第幾顆 RGB 燈設為顏色",
+  classroom5016_ledOff: "關閉全部 RGB LED",
+  classroom5016_matrix: "8×8 LED 顯示",
+  classroom5016_matrixClear: "清空 8×8 LED",
+  classroom5016_oled: "OLED 顯示",
+  classroom5016_oledClear: "清除 OLED 螢幕",
+  classroom5016_beep: "播放音符並等待",
+  classroom5016_tone: "持續播放音符",
+  classroom5016_silence: "停止蜂鳴器",
+  classroom5016_servo: "伺服馬達轉到幾度",
+  classroom5016_motor: "直流馬達",
+  classroom5016_motorStop: "停止直流馬達",
+  classroom5016_brightness: "RGB 亮度",
+  classroom5016_distance: "目前距離",
+  classroom5016_temperature: "目前溫度",
+  classroom5016_humidity: "目前溼度",
+  classroom5016_light: "目前光照度",
+  classroom5016_x: "搖桿 X 值",
+  classroom5016_y: "搖桿 Y 值",
+  classroom5016_joystickPressed: "搖桿按下了嗎",
+  classroom5016_hall: "目前磁力感測值",
+  quno_button: "按鈕被按下",
+  quno_rgb: "RGB 燈設為紅綠藍",
+  quno_rgbOff: "關閉 RGB 燈",
+  quno_beep: "蜂鳴器播放並等待",
+  quno_tone: "蜂鳴器持續播放",
+  quno_silence: "停止蜂鳴器",
+  quno_distance: "超音波距離",
+  quno_servo: "伺服馬達腳位轉到幾度",
+  quno_pinWrite: "數位腳位輸出",
+  quno_pinRead: "數位腳位讀取",
+  quno_analogRead: "類比腳位讀取",
+  quno_pwmWrite: "PWM 腳位輸出",
+};
+const BOARD_PREFIX = { "5016B": "classroom5016_", quno: "quno_" };
+const BOARD_NAME = { "5016B": "5016B", quno: "Quno" };
 
 const UNSUPPORTED_LABELS = {
   classroomAI_: "AI 辨識積木需要電腦端攝影機／麥克風推論，無法獨立燒錄至 Arduino",
@@ -294,13 +357,32 @@ function describeUnsupported(opcode) {
   return `積木「${opcode}」尚未支援獨立燒錄模式`;
 }
 
-export function compileStandaloneTargets(targets, { autoRun = true } = {}) {
+export function compileStandaloneTargets(targets, { autoRun = true, board = "5016B" } = {}) {
   const out = new Emitter();
   const warnings = [];
   const errors = [];
   const varMap = new Map();
   let tempCounter = 0;
   let compiledBlocks = 0;
+
+  const otherBoard = board === "quno" ? "5016B" : "quno";
+  // A block of the other board: report it once and tell the caller it was handled.
+  function wrongBoard(op) {
+    if (!op?.startsWith(BOARD_PREFIX[otherBoard]) || op.includes("_menu_")) return false;
+    const msg = `作品含有 ${BOARD_NAME[otherBoard]} 的積木，無法燒進 ${BOARD_NAME[board]}：${BLOCK_LABELS[op] ?? op}`;
+    if (!errors.includes(msg)) errors.push(msg);
+    return true;
+  }
+
+  function qunoPin(blocks, block, name, allowed) {
+    const raw = getInputLiteral(blocks, block, name);
+    const pin = Number(raw);
+    if (!Number.isInteger(pin) || !allowed.includes(pin)) {
+      errors.push(`Quno 積木的腳位不正確（${raw ?? "空白"}）`);
+      return null;
+    }
+    return pin;
+  }
 
   function allocVar(key) {
     if (varMap.has(key)) return varMap.get(key);
@@ -334,8 +416,39 @@ export function compileStandaloneTargets(targets, { autoRun = true } = {}) {
     }
     compiledBlocks++;
     const op = b.opcode;
+    if (wrongBoard(op)) {
+      out.pushNumber(0);
+      return;
+    }
     if (op in SENSOR_OPS) {
       out.u8(SENSOR_OPS[op]);
+      return;
+    }
+    if (op === "quno_button") {
+      const pin = QUNO_BUTTON_PINS[getInputLiteral(blocks, b, "SIDE")];
+      if (pin === undefined) errors.push("Quno 積木的腳位不正確（按鈕）");
+      out.u8(OP.PIN_READ);
+      out.u8(pin ?? 0);
+      out.u8(0);
+      return;
+    }
+    if (op === "quno_pinRead") {
+      const pin = qunoPin(blocks, b, "PIN", QUNO_INPUT_PINS);
+      out.u8(OP.PIN_READ);
+      out.u8(pin ?? 0);
+      out.u8(0);
+      return;
+    }
+    if (op === "quno_analogRead") {
+      const pin = qunoPin(blocks, b, "PIN", QUNO_ANALOG_PINS);
+      out.u8(OP.ANALOG_READ);
+      out.u8(pin ?? 0);
+      return;
+    }
+    if (op === "quno_distance") {
+      out.u8(OP.READ_DIST_PINS);
+      out.u8(QUNO_ULTRASONIC.trig);
+      out.u8(QUNO_ULTRASONIC.echo);
       return;
     }
     if (op === "data_variable") {
@@ -417,7 +530,9 @@ export function compileStandaloneTargets(targets, { autoRun = true } = {}) {
       compiledBlocks++;
       const op = b.opcode;
 
-      if (op === "control_wait") {
+      if (wrongBoard(op)) {
+        // reported in errors; nothing emitted
+      } else if (op === "control_wait") {
         compileInputExpr(blocks, b, "DURATION", 1);
         out.pushNumber(1000);
         out.u8(OP.MUL);
@@ -600,6 +715,42 @@ export function compileStandaloneTargets(targets, { autoRun = true } = {}) {
         out.u8(OP.MOTOR);
       } else if (op === "classroom5016_brightness") {
         warnings.push("獨立執行模式暫不套用全域 RGB 亮度倍率，請直接調整 R/G/B 數值。");
+      } else if (op === "quno_rgb" || op === "quno_rgbOff") {
+        for (const [name, pin] of [["R", QUNO_RGB_PINS.red], ["G", QUNO_RGB_PINS.green], ["B", QUNO_RGB_PINS.blue]]) {
+          if (op === "quno_rgb") compileInputExpr(blocks, b, name, 0);
+          else out.pushNumber(0);
+          out.u8(OP.PWM_WRITE);
+          out.u8(pin);
+        }
+      } else if (op === "quno_beep") {
+        out.pushNumber(NOTES[getInputLiteral(blocks, b, "NOTE")] ?? 262);
+        compileInputExpr(blocks, b, "SECONDS", 0.5);
+        out.pushNumber(1000);
+        out.u8(OP.MUL);
+        out.u8(OP.BEEP_PIN);
+        out.u8(QUNO_BUZZER_PIN);
+      } else if (op === "quno_tone") {
+        out.pushNumber(NOTES[getInputLiteral(blocks, b, "NOTE")] ?? 262);
+        out.u8(OP.TONE_PIN);
+        out.u8(QUNO_BUZZER_PIN);
+      } else if (op === "quno_silence") {
+        out.u8(OP.SILENCE_PIN);
+        out.u8(QUNO_BUZZER_PIN);
+      } else if (op === "quno_servo") {
+        const pin = qunoPin(blocks, b, "PIN", QUNO_SERVO_PINS);
+        compileInputExpr(blocks, b, "ANGLE", 90);
+        out.u8(OP.SERVO_PIN);
+        out.u8(pin ?? 0);
+      } else if (op === "quno_pinWrite") {
+        const pin = qunoPin(blocks, b, "PIN", QUNO_OUTPUT_PINS);
+        compileInputExpr(blocks, b, "LEVEL", 0);
+        out.u8(OP.PIN_WRITE);
+        out.u8(pin ?? 0);
+      } else if (op === "quno_pwmWrite") {
+        const pin = qunoPin(blocks, b, "PIN", QUNO_PWM_PINS);
+        compileInputExpr(blocks, b, "VALUE", 0);
+        out.u8(OP.PWM_WRITE);
+        out.u8(pin ?? 0);
       } else {
         errors.push(describeUnsupported(op));
       }
@@ -621,6 +772,7 @@ export function compileStandaloneTargets(targets, { autoRun = true } = {}) {
 
   if (flagScripts.length === 0) {
     return {
+      board,
       ok: false,
       bytecode: new Uint8Array(0),
       payload: new Uint8Array(0),
@@ -647,6 +799,7 @@ export function compileStandaloneTargets(targets, { autoRun = true } = {}) {
 
   if (errors.length > 0) {
     return {
+      board,
       ok: false,
       bytecode,
       payload: new Uint8Array(0),
@@ -660,6 +813,7 @@ export function compileStandaloneTargets(targets, { autoRun = true } = {}) {
   const payload = buildStandalonePayload(bytecode, { autoRun });
   const hexChunks = chunkPayloadForSerial(payload);
   return {
+    board,
     ok: true,
     bytecode,
     payload,

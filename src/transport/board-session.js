@@ -1,4 +1,4 @@
-import { inspectFirmware, normalizeVersion, STANDARD_VERSION } from '../firmware.js';
+import { inspectFirmware, normalizeVersion, STANDARD_VERSION, BOARD_TAG_OF } from '../firmware.js';
 import { flashHexImage } from './stk500.js';
 
 // BoardSession routes commands directly in-process to either a physical SerialTransport
@@ -102,7 +102,7 @@ export class BoardSession {
     if (this.mode === 'physical' && this.serial?.isOpen) {
       return this.serial.sendLine(cmd, {timeoutMs});
     }
-    throw Error('請先連接 5016B');
+    throw Error('請先連接電控板');
   }
 
   // Compatible adapter for Board / Firmware request(route, params, options) contract
@@ -155,7 +155,7 @@ export class BoardSession {
           info = inspectFirmware(ver, caps);
           if (!['empty', 'malformed'].includes(info.reason)) break;
         }
-        if (info?.board5016B) {
+        if (info?.board) {
           matches.push({port, info});
           if (ports.length > 1) await this.disconnect();
         } else {
@@ -177,19 +177,29 @@ export class BoardSession {
     }
 
     if (matches.length > 1) {
-      throw Error('偵測到超過一片 5016B 電控板，請只保留一片或由教師工具指定連接埠。');
+      throw Error('偵測到超過一片電控板，請只保留一片或由教師工具指定連接埠。');
     }
 
     return {connected: false, port: ports[0]?.id || null, diagnostics};
   }
 
-  async flashFirmware({portId, initialize = false, onProgress = () => {}} = {}) {
+  async flashFirmware({portId, initialize = false, boardType = '5016B', onProgress = () => {}} = {}) {
     const targetId = portId || this.activePort;
     const handle = typeof targetId === 'string' ? this.knownPorts.get(targetId) : targetId;
     if (!handle) throw Error('請先選擇要更新韌體的 USB 連接埠。');
-    if (!this.firmwareHex) throw Error('尚未載入內建 YZES 5016B 韌體影像。');
+    if (!this.firmwareHex) throw Error('尚未載入內建 YZES 韌體影像。');
 
     const id = this.registerPort(handle);
+    const tag = BOARD_TAG_OF[boardType];
+    if (initialize && !tag) throw Error('未知的板型，無法完成首次設定。');
+    // A firmware update must keep the board tag: read it before flashing and compare afterwards.
+    let boardBefore = null;
+    if (!initialize) {
+      try {
+        if (this.mode !== 'physical' || this.activePort !== id) await this.connectPhysical(handle);
+        boardBefore = inspectFirmware(await this.sendCommand('G 10'), await this.sendCommand('G 1')).board;
+      } catch { boardBefore = null; }
+    }
     await this.disconnect();
 
     const flashResult = await flashHexImage(this.serial, handle, this.firmwareHex, {
@@ -202,19 +212,26 @@ export class BoardSession {
     await this.connectPhysical(handle);
 
     if (initialize) {
-      onProgress({stage: 'eeprom', percent: 98, message: '正在寫入並驗證 5016B 板型設定（EEPROM）…'});
-      const ack = (await this.sendCommand('S 32 920 5')).trim();
+      const name = boardType === 'quno' ? 'Quno' : '5016B';
+      onProgress({stage: 'eeprom', percent: 98, message: `正在寫入並驗證 ${name} 板型設定（EEPROM）…`});
+      const ack = (await this.sendCommand(`S 32 920 ${tag}`)).trim();
       if (ack !== 'OK') throw Error('板型設定寫入失敗');
       await this.sleep(80);
-      const tag = (await this.sendCommand('G 33 920')).trim();
-      if (tag !== '5') throw Error(`板型設定讀回不符（收到 ${tag}）`);
+      const readback = (await this.sendCommand('G 33 920')).trim();
+      if (readback !== String(tag)) throw Error(`板型設定讀回不符（收到 ${readback}）`);
     }
 
     const ver = await this.sendCommand('G 10');
     const caps = await this.sendCommand('G 1');
     const info = inspectFirmware(ver, caps);
-    if (!info.compatible || (!initialize && !info.board5016B)) {
-      throw Error('燒錄後版本或 5016B 板型驗證未通過：' + info.message);
+    if (!info.compatible || !info.board) {
+      throw Error('燒錄後版本或板型驗證未通過：' + info.message);
+    }
+    if (!initialize && boardBefore && info.board !== boardBefore) {
+      throw Error(`燒錄後板型與燒錄前不同（燒錄前 ${boardBefore}、燒錄後 ${info.board}），請老師檢查。`);
+    }
+    if (initialize && info.board !== boardType) {
+      throw Error('燒錄後板型與選擇的不同：' + info.message);
     }
 
     onProgress({
@@ -244,12 +261,25 @@ export class BoardSession {
       throw Error(compiled?.errors?.[0] || '沒有可燒錄的積木程式內容。');
     }
     if (this.mode === 'disconnected') {
-      throw Error('請先連接 5016B 電控板再燒錄獨立執行程式。');
+      throw Error('請先連接電控板再燒錄獨立執行程式。');
+    }
+    // Check the board before S 71 0: old firmware stops with 5016B pins, and a program for the
+    // other board would drive the wrong pins (Quno D2/D4 are buttons).
+    const info = inspectFirmware(await this.sendCommand('G 10'), await this.sendCommand('G 1'));
+    const want = compiled.board || '5016B';
+    const names = {'5016B': '5016B', quno: 'Quno'};
+    if (info.board && info.board !== want) {
+      throw Error(`這個作品是 ${names[want]} 的積木，目前連的是 ${names[info.board]}，無法燒錄。`);
+    }
+    if (!info.standaloneVm) {
+      const err = Error(`這片 ${names[info.board] || '電控板'} 的韌體尚未支援獨立執行模式，請先升級韌體。`);
+      err.needsFirmwareUpgrade = true;
+      throw err;
     }
     onProgress({stage: 'stop', percent: 5, message: '正在停止板子上的舊程式…'});
     const stopReply = (await this.sendCommand('S 71 0', {timeoutMs: 2500})).trim();
     if (stopReply !== 'OK') {
-      throw Error('這片 5016B 韌體尚未支援獨立執行模式，請先點選「更新 5016B 韌體」再試一次。');
+      throw Error('這片電控板的韌體尚未支援獨立執行模式，請先在「教師工具」更新韌體再試一次。');
     }
 
     const total = compiled.hexChunks.length;

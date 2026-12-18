@@ -127,3 +127,29 @@ test('bitmap capability is read from the board, not assumed from the version', (
   assert.equal(inspectFirmware('Arduino:3.1.0', '10,11,13,14,16,21,22,24,25,26,27,31,32,41,43,44,45,48,54,56,58:5').oledBitmap, false);
   assert.equal(inspectFirmware('Arduino:3.1.0', '10,11,13,14,16,21,25,26,31,32,44,45,48,54,60:5').compatible, true);
 });
+test('identity recognises Quno board tag 6 as a known, compatible board', () => {
+  const quno = inspectFirmware(STANDARD_VERSION, '10,11,70:6');
+  assert.equal(quno.board, 'quno');
+  assert.equal(quno.boardQuno, true);
+  assert.equal(quno.board5016B, false);
+  assert.equal(quno.compatible, true);
+  assert.equal(quno.reason, 'confirmed');
+  assert.match(quno.message, /Quno/);
+  const b5016 = inspectFirmware(STANDARD_VERSION, '10,11,70:5');
+  assert.equal(b5016.board, '5016B');
+  assert.equal(b5016.boardQuno, false);
+  for (const [raw, reason] of [['10,11,70:255', 'unset'], ['10,11,70:7', 'other']]) {
+    const info = inspectFirmware(STANDARD_VERSION, raw);
+    assert.equal(info.board, null);
+    assert.equal(info.reason, reason);
+    assert.equal(info.compatible, false);
+  }
+});
+
+test('first-time setup preselects Quno for an Arduino-VID port and 5016B otherwise', async () => {
+  const {defaultBoardForPort} = await import('../src/firmware.js');
+  assert.equal(defaultBoardForPort({id: 'USB-2341:0043', info: {usbVendorId: 0x2341}}), 'quno');
+  assert.equal(defaultBoardForPort({id: 'USB-2341:0043'}), 'quno');
+  assert.equal(defaultBoardForPort({id: 'USB-1A86:7523', info: {usbVendorId: 0x1a86}}), '5016B');
+  assert.equal(defaultBoardForPort(null), '5016B');
+});

@@ -224,3 +224,149 @@ test("compiled Scratch blocks execute autonomously inside real YZES5016B.hex on 
   // WS2812 byte order is GRB -> (10, 100, 5)
   assert.equal(avr.ws2812().slice(0, 3).join(","), "10,100,5");
 });
+
+function qunoButtonRgbProject() {
+  return makeFlagTargets({
+    hat: { opcode: "event_whenflagclicked", next: "forever", inputs: {}, fields: {} },
+    forever: { opcode: "control_forever", next: null, inputs: { SUBSTACK: [2, "ifBlock"] }, fields: {} },
+    ifBlock: {
+      opcode: "control_if_else",
+      next: null,
+      inputs: { CONDITION: [2, "btn"], SUBSTACK: [2, "red"], SUBSTACK2: [2, "off"] },
+      fields: {},
+    },
+    btn: { opcode: "quno_button", inputs: { SIDE: [1, "sideMenu"] }, fields: {} },
+    sideMenu: { opcode: "quno_menu_buttons", shadow: true, inputs: {}, fields: { buttons: ["left"] } },
+    red: {
+      opcode: "quno_rgb",
+      next: null,
+      inputs: { R: [1, [4, "255"]], G: [1, [4, "0"]], B: [1, [4, "0"]] },
+      fields: {},
+    },
+    off: { opcode: "quno_rgbOff", next: null, inputs: {}, fields: {} },
+  });
+}
+const hasSeq = (bytes, seq) =>
+  Array.from(bytes).some((_, i) => seq.every((v, j) => bytes[i + j] === v));
+
+test("compiler turns Quno blocks into pin-addressed ops when board is quno", () => {
+  const compiled = compileStandaloneTargets(qunoButtonRgbProject(), { board: "quno" });
+  assert.equal(compiled.ok, true, compiled.errors.join("; "));
+  assert.ok(hasSeq(compiled.bytecode, [OP.PIN_READ, 2, 0]));
+  assert.ok(hasSeq(compiled.bytecode, [OP.PWM_WRITE, 10]));
+  assert.ok(hasSeq(compiled.bytecode, [OP.PWM_WRITE, 9]));
+  assert.ok(hasSeq(compiled.bytecode, [OP.PWM_WRITE, 11]));
+});
+
+test("compiler maps every Quno block to the board-default pins", () => {
+  const blocks = {
+    hat: { opcode: "event_whenflagclicked", next: "beep", inputs: {}, fields: {} },
+    beep: { opcode: "quno_beep", next: "tone", inputs: { NOTE: [1, "n1"], SECONDS: [1, [4, "0.2"]] }, fields: {} },
+    n1: { opcode: "quno_menu_notes", shadow: true, inputs: {}, fields: { notes: ["中音 Do"] } },
+    tone: { opcode: "quno_tone", next: "silence", inputs: { NOTE: [1, "n1"] }, fields: {} },
+    silence: { opcode: "quno_silence", next: "servo", inputs: {}, fields: {} },
+    servo: { opcode: "quno_servo", next: "pw", inputs: { PIN: [1, "sp"], ANGLE: [2, "dist"] }, fields: {} },
+    sp: { opcode: "quno_menu_servoPins", shadow: true, inputs: {}, fields: { servoPins: ["6"] } },
+    dist: { opcode: "quno_distance", inputs: {}, fields: {} },
+    pw: { opcode: "quno_pinWrite", next: "pwm", inputs: { PIN: [1, "op"], LEVEL: [1, "lv"] }, fields: {} },
+    op: { opcode: "quno_menu_outputPins", shadow: true, inputs: {}, fields: { outputPins: ["13"] } },
+    lv: { opcode: "quno_menu_levels", shadow: true, inputs: {}, fields: { levels: ["1"] } },
+    pwm: { opcode: "quno_pwmWrite", next: null, inputs: { PIN: [1, "pp"], VALUE: [2, "ar"] }, fields: {} },
+    pp: { opcode: "quno_menu_pwmPins", shadow: true, inputs: {}, fields: { pwmPins: ["5"] } },
+    ar: { opcode: "quno_analogRead", inputs: { PIN: [1, "ap"] }, fields: {} },
+    ap: { opcode: "quno_menu_analogPins", shadow: true, inputs: {}, fields: { analogPins: ["16"] } },
+  };
+  const compiled = compileStandaloneTargets(makeFlagTargets(blocks), { board: "quno" });
+  assert.equal(compiled.ok, true, compiled.errors.join("; "));
+  const b = compiled.bytecode;
+  for (const seq of [[OP.BEEP_PIN, 3], [OP.TONE_PIN, 3], [OP.SILENCE_PIN, 3], [OP.READ_DIST_PINS, 14, 15],
+    [OP.SERVO_PIN, 6], [OP.PIN_WRITE, 13], [OP.ANALOG_READ, 16], [OP.PWM_WRITE, 5]])
+    assert.ok(hasSeq(b, seq), `missing ${seq}`);
+  assert.ok(!b.includes(OP.BEEP) && !b.includes(OP.SERVO) && !b.includes(OP.READ_DIST));
+});
+
+test("compiler rejects a Quno pin outside the whitelist", () => {
+  const blocks = {
+    hat: { opcode: "event_whenflagclicked", next: "pw", inputs: {}, fields: {} },
+    pw: { opcode: "quno_pinWrite", next: null, inputs: { PIN: [1, "op"], LEVEL: [1, [10, "1"]] }, fields: {} },
+    op: { opcode: "quno_menu_outputPins", shadow: true, inputs: {}, fields: { outputPins: ["2"] } },
+  };
+  const compiled = compileStandaloneTargets(makeFlagTargets(blocks), { board: "quno" });
+  assert.equal(compiled.ok, false);
+  assert.ok(compiled.errors.some((e) => e.includes("Quno 積木的腳位不正確")));
+});
+
+test("compiler refuses cross-board projects in both directions", () => {
+  const toFive = compileStandaloneTargets(qunoButtonRgbProject(), { board: "5016B" });
+  assert.equal(toFive.ok, false);
+  assert.ok(toFive.errors.some((e) => e.includes("作品含有 Quno 的積木，無法燒進 5016B")), toFive.errors.join("; "));
+  const fiveProject = makeFlagTargets({
+    hat: { opcode: "event_whenflagclicked", next: "off", inputs: {}, fields: {} },
+    off: { opcode: "classroom5016_ledOff", next: null, inputs: {}, fields: {} },
+  });
+  assert.equal(compileStandaloneTargets(fiveProject).ok, true);
+  const toQuno = compileStandaloneTargets(fiveProject, { board: "quno" });
+  assert.equal(toQuno.ok, false);
+  assert.ok(toQuno.errors.some((e) => e.includes("作品含有 5016B 的積木，無法燒進 Quno：關閉全部 RGB LED")), toQuno.errors.join("; "));
+});
+
+test("Quno needs capabilities 70 and 72 for standalone mode; 5016B only 70", () => {
+  const caps = "10,11,13,14,16,21,25,26,31,32,44,45,48,54,60,70";
+  assert.equal(inspectFirmware("Arduino:3.1.0", `${caps}:6`).standaloneVm, false);
+  assert.equal(inspectFirmware("Arduino:3.1.0", `${caps},72:6`).standaloneVm, true);
+  assert.equal(inspectFirmware("Arduino:3.1.0", `${caps}:5`).standaloneVm, true);
+});
+
+function fakeBoardSession({ tag, caps }) {
+  const session = new BoardSession({ simulatorTransport: new SimulatorTransport() });
+  session.mode = "physical";
+  const sent = [];
+  let length = 0;
+  session.sendCommand = async (cmd) => {
+    sent.push(cmd);
+    if (cmd === "G 10") return "Arduino:3.1.0\r\n";
+    if (cmd === "G 1") return `${caps}:${tag}\r\n`;
+    if (cmd === "G 70") return `1,0,${Math.max(0, length - 8)}\r\n`;
+    if (cmd.startsWith("S 70 ")) length += (cmd.split(" ")[3].length / 2);
+    return "OK\r\n";
+  };
+  return { session, sent, setLen: (n) => { length = n; } };
+}
+const BASE_CAPS = "10,11,13,14,16,21,25,26,31,32,44,45,48,54,60,70";
+
+test("compiled program records which board it was compiled for", () => {
+  assert.equal(compileStandaloneTargets(qunoButtonRgbProject(), { board: "quno" }).board, "quno");
+});
+
+test("standalone upload refuses a program compiled for the other board before touching the VM", async () => {
+  const five = compileStandaloneTargets(makeFlagTargets({
+    hat: { opcode: "event_whenflagclicked", next: "m", inputs: {}, fields: {} },
+    m: { opcode: "classroom5016_motorStop", next: null, inputs: {}, fields: {} },
+  }));
+  assert.equal(five.ok, true);
+  const { session, sent } = fakeBoardSession({ tag: 6, caps: BASE_CAPS + ",72" });
+  await assert.rejects(session.uploadStandaloneProgram(five), /5016B.*Quno|Quno.*5016B/);
+  assert.ok(!sent.includes("S 71 0"), sent.join(" | "));
+});
+
+test("standalone upload on a Quno without capability 72 asks for a firmware upgrade and never sends S 71 0", async () => {
+  const quno = compileStandaloneTargets(qunoButtonRgbProject(), { board: "quno" });
+  const { session, sent } = fakeBoardSession({ tag: 6, caps: BASE_CAPS });
+  await assert.rejects(session.uploadStandaloneProgram(quno), (err) => err.needsFirmwareUpgrade === true);
+  assert.ok(!sent.includes("S 71 0"), sent.join(" | "));
+});
+
+test("standalone upload proceeds on a Quno with capabilities 70 and 72", async () => {
+  const quno = compileStandaloneTargets(qunoButtonRgbProject(), { board: "quno" });
+  const { session, sent } = fakeBoardSession({ tag: 6, caps: BASE_CAPS + ",72" });
+  const res = await session.uploadStandaloneProgram(quno);
+  assert.equal(res.bytes, quno.bytecode.length);
+  assert.ok(sent.includes("S 71 1"));
+});
+
+test("board-neutral messages: disconnected session and old firmware do not name 5016B", async () => {
+  const session = new BoardSession({ simulatorTransport: new SimulatorTransport() });
+  await assert.rejects(session.sendCommand("G 10"), (e) => e.message === "請先連接電控板");
+  const quno = compileStandaloneTargets(qunoButtonRgbProject(), { board: "quno" });
+  await assert.rejects(session.uploadStandaloneProgram(quno), (e) => !/5016B/.test(e.message));
+});
